@@ -198,6 +198,9 @@ func parseManifestAndArchFromTar(r io.Reader) (arch string, layers []string, err
 }
 
 func InspectUOSNetwork(uosBinaryPath, uosVersionOverride string) (NetworkInfo, error) {
+	if isDebFile(uosBinaryPath) {
+		return inspectDeb(uosBinaryPath)
+	}
 	f, zr, err := openELFZip(uosBinaryPath)
 	if err != nil {
 		return NetworkInfo{}, err
@@ -237,6 +240,9 @@ func InspectUOSNetwork(uosBinaryPath, uosVersionOverride string) (NetworkInfo, e
 }
 
 func ExtractNetworkPayload(uosBinaryPath, outDir, uosVersionOverride string) (NetworkInfo, string, error) {
+	if isDebFile(uosBinaryPath) {
+		return extractFromDeb(uosBinaryPath, outDir)
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return NetworkInfo{}, "", err
 	}

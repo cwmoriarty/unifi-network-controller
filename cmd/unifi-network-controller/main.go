@@ -26,7 +26,7 @@ Usage:
 `, version)
 }
 
-func resolveSource(input, ver, arch, cacheDir string, force bool) (string, string, error) {
+func resolveSource(source, input, ver, arch, cacheDir string, force bool) (string, string, error) {
 	if input != "" {
 		override := ver
 		if override == "latest" {
@@ -34,12 +34,23 @@ func resolveSource(input, ver, arch, cacheDir string, force bool) (string, strin
 		}
 		return input, override, nil
 	}
-	rel, err := uos.ResolveUOSRelease(ver, arch, nil)
+	var (
+		rel uos.Release
+		err error
+	)
+	switch source {
+	case "uos-api", "":
+		rel, err = uos.ResolveUnifiAppRelease(ver, arch, nil)
+	case "uos-installer":
+		rel, err = uos.ResolveUOSRelease(ver, arch, nil)
+	default:
+		return "", "", fmt.Errorf("unknown --source %q (expected uos-api or uos-installer)", source)
+	}
 	if err != nil {
 		return "", "", err
 	}
 	dest := filepath.Join(cacheDir, rel.Filename)
-	fmt.Fprintf(os.Stderr, "Resolving UniFi OS Server %s (%s) from %s\n", rel.Version, rel.Arch, rel.URL)
+	fmt.Fprintf(os.Stderr, "Resolving UniFi Network %s (%s) from %s\n", rel.Version, rel.Arch, rel.URL)
 	lastPct := -10
 	err = uos.DownloadFile(rel.URL, dest, force, func(done, total int64) {
 		if total > 0 {
@@ -71,10 +82,16 @@ func main() {
 		usage()
 	case "releases":
 		fs := flag.NewFlagSet("releases", flag.ExitOnError)
+		source := fs.String("source", "uos-api", "Source feed: uos-api (11.x uos-deb13) or uos-installer (ui.com/download)")
 		arch := fs.String("arch", "", "Filter by architecture (amd64 or arm64)")
 		asJSON := fs.Bool("json", false, "Emit JSON output")
 		_ = fs.Parse(args)
-		rels := uos.ListUOSReleases(nil)
+		var rels []uos.Release
+		if *source == "uos-installer" {
+			rels = uos.ListUOSReleases(nil)
+		} else {
+			rels = uos.ListUnifiAppReleases(nil)
+		}
 		if *arch != "" {
 			norm, err := uos.NormalizeArch(*arch)
 			dieIf(err)
@@ -97,15 +114,16 @@ func main() {
 		}
 	case "inspect":
 		fs := flag.NewFlagSet("inspect", flag.ExitOnError)
-		input := fs.String("input", "", "Local UniFi OS Server binary")
-		ver := fs.String("version", "latest", "UniFi OS Server version (default: latest)")
+		source := fs.String("source", "uos-api", "Source feed: uos-api (11.x uos-deb13) or uos-installer")
+		input := fs.String("input", "", "Local UniFi OS Server binary or uos-deb13 .deb")
+		ver := fs.String("version", "latest", "Version to fetch (default: latest)")
 		arch := fs.String("arch", "", "Target architecture (amd64 or arm64)")
 		cacheDir := fs.String("cache-dir", "./cache", "Download cache directory")
 		force := fs.Bool("force-download", false, "Re-download even if cached")
 		asJSON := fs.Bool("json", false, "Emit JSON output")
 		_ = fs.Parse(args)
 
-		binPath, override, err := resolveSource(*input, *ver, *arch, *cacheDir, *force)
+		binPath, override, err := resolveSource(*source, *input, *ver, *arch, *cacheDir, *force)
 		dieIf(err)
 		info, err := uos.InspectUOSNetwork(binPath, override)
 		dieIf(err)
@@ -116,30 +134,32 @@ func main() {
 			return
 		}
 		fmt.Printf("Source:          %s\n", info.SourcePath)
-		fmt.Printf("UniFi OS Server: %s (%s)\n", info.UOSVersion, info.Arch)
+		fmt.Printf("UniFi OS Source: %s (%s)\n", info.UOSVersion, info.Arch)
 		fmt.Printf("Bundled Network: %s (%s)\n", info.NetworkVersion, info.NetworkDebVersion)
 		fmt.Printf("Required Java:   %d\n", info.JavaMajor)
 	case "extract":
 		fs := flag.NewFlagSet("extract", flag.ExitOnError)
-		input := fs.String("input", "", "Local UniFi OS Server binary")
-		ver := fs.String("version", "latest", "UniFi OS Server version (default: latest)")
+		source := fs.String("source", "uos-api", "Source feed: uos-api (11.x uos-deb13) or uos-installer")
+		input := fs.String("input", "", "Local UniFi OS Server binary or uos-deb13 .deb")
+		ver := fs.String("version", "latest", "Version to fetch (default: latest)")
 		arch := fs.String("arch", "", "Target architecture (amd64 or arm64)")
 		cacheDir := fs.String("cache-dir", "./cache", "Download cache directory")
 		force := fs.Bool("force-download", false, "Re-download even if cached")
 		outDir := fs.String("output", "./out", "Output directory")
 		_ = fs.Parse(args)
 
-		binPath, override, err := resolveSource(*input, *ver, *arch, *cacheDir, *force)
+		binPath, override, err := resolveSource(*source, *input, *ver, *arch, *cacheDir, *force)
 		dieIf(err)
 		info, payload, err := uos.ExtractNetworkPayload(binPath, *outDir, override)
 		dieIf(err)
-		fmt.Printf("Extracted Network: %s (from UniFi OS Server %s)\n", info.NetworkVersion, info.UOSVersion)
+		fmt.Printf("Extracted Network: %s (from %s)\n", info.NetworkVersion, info.UOSVersion)
 		fmt.Printf("Required Java:     %d\n", info.JavaMajor)
 		fmt.Printf("Payload archive:   %s\n", payload)
 	case "build":
 		fs := flag.NewFlagSet("build", flag.ExitOnError)
-		input := fs.String("input", "", "Local UniFi OS Server binary")
-		ver := fs.String("version", "latest", "UniFi OS Server version (default: latest)")
+		source := fs.String("source", "uos-api", "Source feed: uos-api (11.x uos-deb13) or uos-installer")
+		input := fs.String("input", "", "Local UniFi OS Server binary or uos-deb13 .deb")
+		ver := fs.String("version", "latest", "Version to fetch (default: latest)")
 		arch := fs.String("arch", "", "Target architecture (amd64 or arm64)")
 		cacheDir := fs.String("cache-dir", "./cache", "Download cache directory")
 		force := fs.Bool("force-download", false, "Re-download even if cached")
@@ -148,7 +168,7 @@ func main() {
 		dockerBuild := fs.String("docker-build", "", "Optional runtime to build image: docker or podman")
 		_ = fs.Parse(args)
 
-		binPath, override, err := resolveSource(*input, *ver, *arch, *cacheDir, *force)
+		binPath, override, err := resolveSource(*source, *input, *ver, *arch, *cacheDir, *force)
 		dieIf(err)
 		res, err := uos.BuildNetworkContainer(binPath, *outDir, uos.BuildOptions{
 			ImageRepo:          *imageRepo,
