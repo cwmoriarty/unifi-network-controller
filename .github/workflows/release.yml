@@ -95,18 +95,21 @@ jobs:
             else
               tar -C "$STAGE" -czf "dist/${ARCHIVE_BASE}.tar.gz" "unifi-network-controller${EXT}" README.md LICENSE
             fi
+            if [ "$GOOS" = "linux" ]; then
+              ./scripts/build-deb.sh "${TAG}" "${GOARCH}" "${STAGE}/unifi-network-controller" "dist/unifi-network-controller_${TAG#v}_${GOARCH}.deb"
+            fi
             rm -rf "$STAGE"
           done
-          (cd dist && sha256sum *.tar.gz *.zip > checksums.txt)
+          (cd dist && sha256sum *.tar.gz *.zip *.deb > checksums.txt)
           ls -lh dist
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
+            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt --clobber
           else
-            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt \
               --title "unifi-network-controller ${TAG}" \
               --generate-notes
           fi

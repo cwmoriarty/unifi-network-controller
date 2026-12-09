@@ -8,7 +8,8 @@ No UniFi OS, no systemd, no `cgroup: host`, no PostgreSQL, and no RabbitMQ.
 
 Grab the prebuilt binary for your OS and architecture from [GitHub Releases](https://github.com/cwmoriarty/unifi-network-controller/releases):
 
-- **Linux:** `unifi-network-controller_<ver>_linux_amd64.tar.gz`, `linux_arm64.tar.gz`
+- **Linux (`.deb`):** `unifi-network-controller_<ver>_amd64.deb`, `arm64.deb` (`sudo apt install ./unifi-network-controller_*.deb`)
+- **Linux (`.tar.gz`):** `unifi-network-controller_<ver>_linux_amd64.tar.gz`, `linux_arm64.tar.gz`
 - **macOS:** `unifi-network-controller_<ver>_darwin_arm64.tar.gz` (Apple Silicon), `darwin_amd64.tar.gz` (Intel)
 - **Windows:** `unifi-network-controller_<ver>_windows_amd64.zip`, `windows_arm64.zip`
 
