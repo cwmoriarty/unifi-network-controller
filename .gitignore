@@ -1,0 +1,7 @@
+dist/
+out/
+cache/
+*.tar.gz
+*.zip
+unifi-network-controller
+unifi-network-controller.exe
