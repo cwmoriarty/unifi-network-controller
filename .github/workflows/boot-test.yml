@@ -39,9 +39,11 @@ jobs:
             docker exec unifi-pg pg_isready -p 5434 -U postgres && break
             sleep 1
           done
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;" || true
           docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE ROLE unifi WITH SUPERUSER LOGIN;" || true
-          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi-network\" OWNER unifi;" || true
-          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi\" OWNER unifi;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi_network\" OWNER unifi_network_admin;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi-network\" OWNER unifi_network_admin;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi\" OWNER unifi_network_admin;" || true
 
           docker run -d --name unifi-boot-test --network host \
             -w /usr/lib/unifi \
