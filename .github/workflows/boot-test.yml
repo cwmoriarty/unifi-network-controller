@@ -26,12 +26,24 @@ jobs:
             --arch amd64 \
             --output ./out \
             --docker-build docker
-      - name: Boot 11.1.61 with unifi.service JVM flags (mongodb mode)
+      - name: Boot 11.1.61 with PostgreSQL 14 (-Dunifi.active.db.mode=postgresql)
         run: |
           set -euo pipefail
           VER="${{ inputs.version || '11.1.61' }}"
-          docker run -d --name unifi-boot-test \
-            -p 8443:8443 -p 8081:8081 \
+          docker run -d --name unifi-pg --network host \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_DB=unifi-network \
+            postgres:14
+          for i in $(seq 1 20); do
+            docker exec unifi-pg pg_isready -U postgres && break
+            sleep 1
+          done
+          docker exec unifi-pg psql -U postgres -c "CREATE ROLE unifi WITH SUPERUSER LOGIN;" || true
+          docker exec unifi-pg psql -U postgres -c "CREATE DATABASE \"unifi-network\" OWNER unifi;" || true
+          docker exec unifi-pg psql -U postgres -c "CREATE DATABASE \"unifi\" OWNER unifi;" || true
+
+          docker run -d --name unifi-boot-test --network host \
             -w /usr/lib/unifi \
             --entrypoint /bin/bash "unifi-network:${VER}" -c '
               mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
@@ -42,7 +54,7 @@ jobs:
                 -Dunifi.core.enabled=false \
                 -Dunifi.mongodb.service.enabled=false \
                 -Dunifi.rmq.enabled=false \
-                -Dunifi.active.db.mode=mongodb \
+                -Dunifi.active.db.mode=postgresql \
                 -Xmx1024M -XX:+UseParallelGC -XX:+ExitOnOutOfMemoryError \
                 --add-opens java.base/java.lang=ALL-UNNAMED \
                 --add-opens java.base/java.time=ALL-UNNAMED \
@@ -53,8 +65,8 @@ jobs:
             '
           for i in $(seq 1 35); do
             if RESP="$(curl -kfsS https://127.0.0.1:8443/status 2>/dev/null || curl -fsS http://127.0.0.1:8081/status 2>/dev/null)"; then
-              echo "SUCCESS (mongodb mode) on attempt ${i}: ${RESP}"
-              docker rm -f unifi-boot-test
+              echo "SUCCESS (postgresql mode) on attempt ${i}: ${RESP}"
+              docker rm -f unifi-boot-test unifi-pg || true
               exit 0
             fi
             if ! docker ps -q --filter name=unifi-boot-test | grep -q .; then
@@ -66,8 +78,6 @@ jobs:
           echo "=== docker logs ==="
           docker logs unifi-boot-test | tail -n 100 || true
           echo "=== server.log ==="
-          docker cp unifi-boot-test:/usr/lib/unifi/logs/server.log /tmp/server.log 2>/dev/null && tail -n 80 /tmp/server.log || true
-          echo "=== mongod.log ==="
-          docker cp unifi-boot-test:/usr/lib/unifi/logs/mongod.log /tmp/mongod.log 2>/dev/null && tail -n 60 /tmp/mongod.log || true
-          docker rm -f unifi-boot-test || true
+          docker cp unifi-boot-test:/usr/lib/unifi/logs/server.log /tmp/server.log 2>/dev/null && tail -n 100 /tmp/server.log || true
+          docker rm -f unifi-boot-test unifi-pg || true
           exit 1
