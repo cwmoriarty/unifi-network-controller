@@ -27,12 +27,16 @@ jobs:
     needs: test
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.detect.outputs.created }}
+      tag: ${{ steps.detect.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
       - name: Detect upstream UniFi Network Controller version from latest UniFi OS Server
+        id: detect
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -43,27 +47,33 @@ jobs:
           NET_VER="$(echo "$INFO_JSON" | jq -r '.network_version')"
           UOS_VER="$(echo "$INFO_JSON" | jq -r '.uos_version')"
           TAG="v${NET_VER}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           if git rev-parse "$TAG" >/dev/null 2>&1 || gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists."
+            echo "created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$TAG" -m "Upstream UniFi Network Controller ${NET_VER} (from UniFi OS Server ${UOS_VER})"
           git push origin "$TAG"
+          echo "created=true" >> "$GITHUB_OUTPUT"
 
   release:
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, check-upstream]
+    if: >-
+      always() &&
+      needs.test.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') || needs.check-upstream.outputs.created == 'true')
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.check-upstream.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
       - name: Cross-compile for Linux, macOS, and Windows (amd64 & arm64)
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -92,7 +102,6 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/checksums.txt --clobber
