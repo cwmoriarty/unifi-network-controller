@@ -246,6 +246,18 @@ func renderCompose(repo, netVer string) string {
       timeout: 5s
       retries: 10
 
+  unifi-mongo:
+    image: mongo:8.0
+    container_name: unifi-mongo
+    network_mode: "service:unifi-db"
+    depends_on:
+      unifi-db:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["mongod", "--port", "27117", "--bind_ip", "127.0.0.1"]
+    volumes:
+      - ./mongo-data:/data/db
+
   unifi-network:
     build:
       context: .
@@ -256,6 +268,8 @@ func renderCompose(repo, netVer string) string {
     depends_on:
       unifi-db:
         condition: service_healthy
+      unifi-mongo:
+        condition: service_started
     restart: unless-stopped
     environment:
       - TZ=America/New_York
