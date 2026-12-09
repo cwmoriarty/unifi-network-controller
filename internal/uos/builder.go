@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 type BuildOptions struct {
@@ -23,6 +25,12 @@ type BuildResult struct {
 	ProxmoxScriptPath        string
 }
 
+func isPostgresNetworkVersion(netVer string) bool {
+	majorStr, _, _ := strings.Cut(strings.TrimPrefix(netVer, "v"), ".")
+	major, err := strconv.Atoi(majorStr)
+	return err == nil && major >= 11
+}
+
 const entrypointSH = `#!/bin/bash
 set -euo pipefail
 
@@ -31,8 +39,10 @@ DATA_DIR="${BASE_DIR}/data"
 LOG_DIR="${BASE_DIR}/logs"
 RUN_DIR="${BASE_DIR}/run"
 PROPS_FILE="${DATA_DIR}/system.properties"
+DB_MODE="${UNIFI_DB_MODE:-postgresql}"
 
 mkdir -p "$DATA_DIR" "$LOG_DIR" "$RUN_DIR"
+cd "$BASE_DIR"
 
 set_prop() {
     local key="$1"
@@ -55,7 +65,7 @@ if [ -n "${UNIFI_SYSTEM_IP:-}" ]; then
     set_prop "system_ip" "$UNIFI_SYSTEM_IP"
 fi
 
-if [ -n "${MONGO_HOST:-}" ]; then
+if [ "$DB_MODE" = "mongodb" ] && [ -n "${MONGO_HOST:-}" ]; then
     MONGO_PORT="${MONGO_PORT:-27017}"
     MONGO_DBNAME="${MONGO_DBNAME:-unifi}"
     MONGO_AUTHSOURCE="${MONGO_AUTHSOURCE:-admin}"
@@ -75,7 +85,9 @@ JVM_OPTS=(
     "-Dfile.encoding=UTF-8"
     "-Djava.awt.headless=true"
     "-Dapple.awt.UIElement=true"
-    "-Dunifi.core.enabled=false"
+    "-Dunifi.core.enabled=${UNIFI_CORE_ENABLED:-false}"
+    "-Dunifi.mongodb.service.enabled=false"
+    "-Dunifi.rmq.enabled=false"
     "-Dunifi.datadir=${DATA_DIR}"
     "-Dunifi.logdir=${LOG_DIR}"
     "-Dunifi.rundir=${RUN_DIR}"
@@ -88,6 +100,9 @@ JVM_OPTS=(
     "--add-opens" "java.rmi/sun.rmi.transport=ALL-UNNAMED"
 )
 
+if [ "$DB_MODE" = "postgresql" ]; then
+    JVM_OPTS+=("-Dunifi.active.db.mode=postgresql")
+fi
 if [ -n "${JVM_INIT_HEAP_SIZE:-}" ]; then
     JVM_OPTS+=("-Xms${JVM_INIT_HEAP_SIZE}")
 fi
@@ -99,22 +114,70 @@ if [ -n "${JVM_EXTRA_OPTS:-}" ]; then
     JVM_OPTS+=(${JVM_EXTRA_OPTS})
 fi
 
+if [ "$DB_MODE" = "postgresql" ]; then
+    exec java "${JVM_OPTS[@]}" -jar "${BASE_DIR}/lib/ace.jar"
+fi
 exec java "${JVM_OPTS[@]}" -jar "${BASE_DIR}/lib/ace.jar" start
 `
 
 func renderDockerfile(info NetworkInfo, payloadName string) string {
-	return fmt.Sprintf(`FROM eclipse-temurin:%d-jre-noble
+	if isPostgresNetworkVersion(info.NetworkVersion) {
+		return fmt.Sprintf(`FROM eclipse-temurin:%d-jre-noble
 
-ARG INSTALL_EMBEDDED_MONGO=true
-
-LABEL org.opencontainers.image.title="UniFi Network Controller (extracted from UniFi OS Server %s)" \
+LABEL org.opencontainers.image.title="UniFi Network Controller %s (extracted from %s)" \
       org.opencontainers.image.version="%s"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=UTC \
     JVM_INIT_HEAP_SIZE=512M \
     JVM_MAX_HEAP_SIZE=1024M \
-    UNIFI_BASE_DIR=/usr/lib/unifi
+    UNIFI_BASE_DIR=/usr/lib/unifi \
+    UNIFI_DB_MODE=postgresql
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        binutils \
+        libcap2 \
+        logrotate \
+        tzdata \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo \
+    && chmod +x /usr/local/bin/sudo
+
+COPY %s /tmp/unifi-network.tar.gz
+RUN tar -xzf /tmp/unifi-network.tar.gz -C / \
+    && rm -f /tmp/unifi-network.tar.gz \
+    && mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
+
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+WORKDIR /usr/lib/unifi
+VOLUME ["/usr/lib/unifi/data", "/usr/lib/unifi/logs"]
+
+EXPOSE 8443/tcp 8080/tcp 8843/tcp 8880/tcp 6789/tcp 3478/udp 10001/udp 5514/udp
+
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 \
+    CMD curl -kfsS https://127.0.0.1:8443/status >/dev/null || exit 1
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+`, info.JavaMajor, info.NetworkVersion, info.UOSVersion, info.NetworkVersion, payloadName)
+	}
+
+	return fmt.Sprintf(`FROM eclipse-temurin:%d-jre-noble
+
+ARG INSTALL_EMBEDDED_MONGO=true
+
+LABEL org.opencontainers.image.title="UniFi Network Controller %s (extracted from %s)" \
+      org.opencontainers.image.version="%s"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    TZ=UTC \
+    JVM_INIT_HEAP_SIZE=512M \
+    JVM_MAX_HEAP_SIZE=1024M \
+    UNIFI_BASE_DIR=/usr/lib/unifi \
+    UNIFI_DB_MODE=mongodb
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -142,6 +205,7 @@ RUN tar -xzf /tmp/unifi-network.tar.gz -C / \
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+WORKDIR /usr/lib/unifi
 VOLUME ["/usr/lib/unifi/data", "/usr/lib/unifi/logs"]
 
 EXPOSE 8443/tcp 8080/tcp 8843/tcp 8880/tcp 6789/tcp 3478/udp 10001/udp 5514/udp
@@ -150,10 +214,61 @@ HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --retries=3 \
     CMD curl -kfsS https://127.0.0.1:8443/status >/dev/null || exit 1
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-`, info.JavaMajor, info.UOSVersion, info.NetworkVersion, payloadName)
+`, info.JavaMajor, info.NetworkVersion, info.UOSVersion, info.NetworkVersion, payloadName)
 }
 
 func renderCompose(repo, netVer string) string {
+	if isPostgresNetworkVersion(netVer) {
+		return fmt.Sprintf(`services:
+  unifi-db:
+    image: postgres:14
+    container_name: unifi-db
+    restart: unless-stopped
+    command: ["postgres", "-c", "port=5434"]
+    environment:
+      - POSTGRES_HOST_AUTH_METHOD=trust
+      - POSTGRES_USER=unifi_network_admin
+      - POSTGRES_DB=unifi_network
+    volumes:
+      - ./pg-data:/var/lib/postgresql/data
+    ports:
+      - "8443:8443"     # UniFi Network Web UI (HTTPS)
+      - "8080:8080"     # Device inform
+      - "3478:3478/udp" # STUN
+      - "10001:10001/udp" # AP discovery
+      - "8843:8843"     # HTTPS guest portal
+      - "8880:8880"     # HTTP guest portal
+      - "6789:6789"     # Mobile speed test
+      - "5514:5514/udp" # Remote syslog
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -p 5434 -U unifi_network_admin -d unifi_network"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  unifi-network:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: %s:%s
+    container_name: unifi-network
+    network_mode: "service:unifi-db"
+    depends_on:
+      unifi-db:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      - TZ=America/New_York
+      - JVM_INIT_HEAP_SIZE=512M
+      - JVM_MAX_HEAP_SIZE=1024M
+      - UNIFI_DB_MODE=postgresql
+      # - UNIFI_SYSTEM_IP=192.168.1.10
+    volumes:
+      - ./unifi-data:/usr/lib/unifi/data
+      - ./unifi-logs:/usr/lib/unifi/logs
+`, repo, netVer)
+	}
+
 	return fmt.Sprintf(`services:
   unifi-network:
     build:
@@ -166,6 +281,7 @@ func renderCompose(repo, netVer string) string {
       - TZ=America/New_York
       - JVM_INIT_HEAP_SIZE=512M
       - JVM_MAX_HEAP_SIZE=1024M
+      - UNIFI_DB_MODE=mongodb
       # - UNIFI_SYSTEM_IP=192.168.1.10
     volumes:
       - ./unifi-data:/usr/lib/unifi/data
@@ -209,6 +325,7 @@ func renderExternalMongoCompose(repo, netVer string) string {
       - TZ=America/New_York
       - JVM_INIT_HEAP_SIZE=512M
       - JVM_MAX_HEAP_SIZE=1024M
+      - UNIFI_DB_MODE=mongodb
       - MONGO_HOST=unifi-db
       - MONGO_PORT=27017
       - MONGO_DBNAME=unifi
@@ -234,7 +351,7 @@ func renderProxmoxScript(info NetworkInfo, payloadName string) string {
 	return fmt.Sprintf(`#!/bin/bash
 set -euo pipefail
 
-# Deploy UniFi Network %s (extracted from UniFi OS Server %s)
+# Deploy UniFi Network %s (extracted from %s)
 # into an unprivileged Ubuntu 24.04 LXC on Proxmox VE (no Podman, no UniFi OS).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -279,24 +396,28 @@ pct push "${CTID}" "${ENTRYPOINT}" /usr/local/bin/unifi-network-run --perms 0755
 pct exec "${CTID}" -- bash -euo pipefail -c "
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y --no-install-recommends ca-certificates curl gnupg binutils libcap2
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg binutils libcap2 postgresql
     curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg
     echo 'deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb noble main' > /etc/apt/sources.list.d/adoptium.list
-    curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
-    echo 'deb [signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse' > /etc/apt/sources.list.d/mongodb-org-8.0.list
     apt-get update
-    apt-get install -y --no-install-recommends temurin-%d-jre mongodb-org-server
+    apt-get install -y --no-install-recommends temurin-%d-jre
+    sed -i 's/^port = .*/port = 5434/' /etc/postgresql/*/main/postgresql.conf
+    systemctl restart postgresql
+    su - postgres -c \"psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'\" || true
+    su - postgres -c \"psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'\" || true
     tar -xzf /tmp/unifi-network.tar.gz -C /
     rm -f /tmp/unifi-network.tar.gz
     mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
     cat > /etc/systemd/system/unifi-network.service <<'EOF'
 [Unit]
 Description=UniFi Network Controller %s
-After=network-online.target
+After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
+WorkingDirectory=/usr/lib/unifi
+Environment=UNIFI_DB_MODE=postgresql
 ExecStart=/usr/local/bin/unifi-network-run
 Restart=always
 RestartSec=5
