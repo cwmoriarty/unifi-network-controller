@@ -1,0 +1,17 @@
+[Unit]
+Description=UniFi Network Controller (Standalone)
+After=network-online.target postgresql.service mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/usr/lib/unifi
+Environment=UNIFI_DB_MODE=postgresql
+Environment=JVM_INIT_HEAP_SIZE=512M
+Environment=JVM_MAX_HEAP_SIZE=1024M
+ExecStart=/usr/local/bin/unifi-network-run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

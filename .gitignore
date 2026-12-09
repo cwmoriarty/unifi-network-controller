@@ -1,7 +1,6 @@
 dist/
 out/
-cache/
+release-notes.md
 *.tar.gz
-*.zip
-/unifi-network-controller
-/unifi-network-controller.exe
+*.deb
+.DS_Store

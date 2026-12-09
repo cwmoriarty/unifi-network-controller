@@ -1,12 +1,11 @@
-name: CI & Release
+name: Release Prebuilt .deb
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
+    tags:
+      - 'v*'
   schedule:
-    - cron: "0 6 * * *"
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,47 +18,45 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.24"
-      - name: Run unit tests
-        run: go test -v ./...
+      - name: Run shellcheck and script tests
+        run: |
+          shellcheck build.sh scripts/test.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          ./scripts/test.sh
 
   check-upstream:
-    needs: test
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: test
     runs-on: ubuntu-latest
     outputs:
-      created: ${{ steps.detect.outputs.created }}
-      tag: ${{ steps.detect.outputs.tag }}
+      created: ${{ steps.check.outputs.created }}
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
-      - name: Detect upstream UniFi Network Controller version from latest UniFi OS Server
-        id: detect
+          fetch-depth: 0
+      - name: Check Ubiquiti upstream UniFi Network 11.x version
+        id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          go build -o /tmp/unc ./cmd/unifi-network-controller
-          INFO_JSON="$(/tmp/unc inspect --version latest --arch amd64 --json)"
-          echo "$INFO_JSON"
-          NET_VER="$(echo "$INFO_JSON" | jq -r '.network_version')"
-          UOS_VER="$(echo "$INFO_JSON" | jq -r '.uos_version')"
-          TAG="v${NET_VER}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          if git rev-parse "$TAG" >/dev/null 2>&1 || gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists."
-            echo "created=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          VER="$(./build.sh --list | awk '$2 == "amd64" {print $1; exit}')"
+          if [ -z "$VER" ]; then
+            echo "Could not resolve upstream version" >&2
+            exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Upstream UniFi Network Controller ${NET_VER} (from UniFi OS Server ${UOS_VER})"
-          git push origin "$TAG"
-          echo "created=true" >> "$GITHUB_OUTPUT"
+          TAG="v${VER}"
+          echo "Latest upstream UniFi Network version: ${VER} (${TAG})"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release ${TAG} (UniFi Network ${VER} standalone .deb)"
+            git push origin "$TAG"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          fi
 
   release:
     needs: [test, check-upstream]
@@ -68,60 +65,62 @@ jobs:
       needs.test.result == 'success' &&
       (startsWith(github.ref, 'refs/tags/v') || needs.check-upstream.outputs.created == 'true')
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || needs.check-upstream.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.24"
-      - name: Cross-compile for Linux, macOS, and Windows (amd64 & arm64)
+      - name: Determine release tag
+        id: meta
         run: |
-          set -euo pipefail
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ needs.check-upstream.outputs.tag }}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build prebuilt amd64 and arm64 standalone .deb packages
+        run: |
           mkdir -p dist
-          TARGETS="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
-          for target in $TARGETS; do
-            GOOS="${target%/*}"
-            GOARCH="${target#*/}"
-            EXT=""
-            if [ "$GOOS" = "windows" ]; then EXT=".exe"; fi
-            STAGE="dist/stage-${GOOS}-${GOARCH}"
-            mkdir -p "$STAGE"
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-              go build -trimpath -ldflags "-s -w -X main.version=${TAG}" \
-              -o "${STAGE}/unifi-network-controller${EXT}" ./cmd/unifi-network-controller
-            cp README.md LICENSE "$STAGE/"
-            ARCHIVE_BASE="unifi-network-controller_${TAG}_${GOOS}_${GOARCH}"
-            if [ "$GOOS" = "windows" ]; then
-              (cd "$STAGE" && zip -q "../${ARCHIVE_BASE}.zip" "unifi-network-controller${EXT}" README.md LICENSE)
-            else
-              tar -C "$STAGE" -czf "dist/${ARCHIVE_BASE}.tar.gz" "unifi-network-controller${EXT}" README.md LICENSE
-            fi
-            if [ "$GOOS" = "linux" ]; then
-              ./scripts/build-deb.sh "${TAG}" "${GOARCH}" "${STAGE}/unifi-network-controller" "dist/unifi-network-controller_${TAG#v}_${GOARCH}.deb"
-            fi
-            rm -rf "$STAGE"
-          done
-          (cd dist && sha256sum *.tar.gz *.zip *.deb > checksums.txt)
+          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch amd64 --output dist --deb-only
+          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch arm64 --output dist --deb-only
+          (cd dist && sha256sum *.deb > checksums.txt)
           ls -lh dist
+          cat dist/checksums.txt
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
-            dist/*.tar.gz
-            dist/*.zip
             dist/*.deb
             dist/checksums.txt
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VER: ${{ steps.meta.outputs.version }}
         run: |
-          NOTES="Open-source extractor CLI built and attested by GitHub Actions for upstream UniFi Network Controller ${TAG#v}. These packages install the \`unifi-network-controller\` CLI (no Ubiquiti binaries are redistributed); run \`unifi-network-controller build\` to download directly from Ubiquiti, verify SHA-256, and generate standalone Docker/LXC files."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --notes "$NOTES"
-            gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt --clobber
-          else
-            gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt \
-              --title "unifi-network-controller ${TAG}" \
-              --notes "$NOTES"
-          fi
+          cat > release-notes.md <<EOF
+          Standalone **UniFi Network Controller ${VER}** Debian packages (\`amd64\` and \`arm64\`), built directly in GitHub Actions from Ubiquiti's official \`uos-deb13\` release (SHA-256 verified before repackaging).
+
+          ### Install on Debian / Ubuntu
+          \`\`\`bash
+          sudo apt install ./unifi-network-controller_${VER}_amd64.deb
+          # or for ARM64:
+          sudo apt install ./unifi-network-controller_${VER}_arm64.deb
+          \`\`\`
+
+          ### Or run in Docker / Proxmox LXC
+          Clone the repo and run \`./build.sh\` to download Ubiquiti's release directly and generate \`Dockerfile\`, \`docker-compose.yml\`, and \`proxmox-create-lxc.sh\`.
+
+          ### Verify Build Provenance
+          Every \`.deb\` and \`checksums.txt\` in this release is signed with GitHub Actions SLSA build provenance:
+          \`\`\`bash
+          sha256sum -c checksums.txt --ignore-missing
+          gh attestation verify unifi-network-controller_${VER}_amd64.deb --repo cwmoriarty/unifi-network-controller
+          \`\`\`
+          EOF
+          gh release create "$TAG" dist/*.deb dist/checksums.txt \
+            --title "UniFi Network Controller ${TAG}" \
+            --notes-file release-notes.md

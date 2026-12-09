@@ -1,0 +1,64 @@
+services:
+  unifi-db:
+    image: postgres:14
+    container_name: unifi-db
+    restart: unless-stopped
+    command: ["postgres", "-c", "port=5434"]
+    environment:
+      - POSTGRES_HOST_AUTH_METHOD=trust
+      - POSTGRES_USER=unifi_network_admin
+      - POSTGRES_DB=unifi_network
+    volumes:
+      - ./pg-data:/var/lib/postgresql/data
+    ports:
+      - "8443:8443"     # UniFi Network Web UI (HTTPS)
+      - "8080:8080"     # Device inform
+      - "3478:3478/udp" # STUN
+      - "10001:10001/udp" # AP discovery
+      - "8843:8843"     # HTTPS guest portal
+      - "8880:8880"     # HTTP guest portal
+      - "6789:6789"     # Mobile speed test
+      - "5514:5514/udp" # Remote syslog
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -p 5434 -U unifi_network_admin -d unifi_network"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  unifi-mongo:
+    image: mongo:8.0
+    container_name: unifi-mongo
+    network_mode: "service:unifi-db"
+    depends_on:
+      unifi-db:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["mongod", "--port", "27117", "--bind_ip", "127.0.0.1"]
+    volumes:
+      - ./mongo-data:/data/db
+
+  unifi-network:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        UNIFI_VERSION: "__UNIFI_VERSION__"
+        UNIFI_PAYLOAD: "__UNIFI_PAYLOAD__"
+    image: unifi-network-controller:__UNIFI_VERSION__
+    container_name: unifi-network
+    network_mode: "service:unifi-db"
+    depends_on:
+      unifi-db:
+        condition: service_healthy
+      unifi-mongo:
+        condition: service_started
+    restart: unless-stopped
+    environment:
+      - TZ=America/New_York
+      - JVM_INIT_HEAP_SIZE=512M
+      - JVM_MAX_HEAP_SIZE=1024M
+      - UNIFI_DB_MODE=postgresql
+      # - UNIFI_SYSTEM_IP=192.168.1.10
+    volumes:
+      - ./unifi-data:/usr/lib/unifi/data
+      - ./unifi-logs:/usr/lib/unifi/logs

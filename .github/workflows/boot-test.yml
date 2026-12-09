@@ -1,12 +1,10 @@
-name: Boot Test (11.x Container)
+name: Boot Test (11.x Container & .deb)
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
-    inputs:
-      version:
-        description: "UniFi Network version to extract and boot-test"
-        type: string
-        default: "11.1.61"
 
 jobs:
   docker-boot-test:
@@ -14,37 +12,41 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.24"
-      - name: Build CLI and generate 11.x Docker Compose bundle
+
+      - name: Run shellcheck and unit tests
         run: |
-          set -euo pipefail
-          go build -o /tmp/unifi-network-controller ./cmd/unifi-network-controller
-          /tmp/unifi-network-controller build \
-            --version "${{ inputs.version || '11.1.61' }}" \
-            --arch amd64 \
-            --output ./out
-      - name: Boot generated docker-compose.yml and verify /status endpoint
+          shellcheck build.sh scripts/test.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          ./scripts/test.sh
+
+      - name: Extract latest UniFi Network 11.x and build standalone .deb
         run: |
-          set -euo pipefail
-          cd ./out
+          ./build.sh --version latest --arch amd64 --output ./out --deb
+          ls -lh ./out
+          dpkg-deb --info ./out/unifi-network-controller_*_amd64.deb
+          dpkg-deb --contents ./out/unifi-network-controller_*_amd64.deb | grep -q './usr/lib/unifi/lib/ace.jar'
+
+      - name: Boot standalone 11.x container via Docker Compose
+        working-directory: ./out
+        run: |
           docker compose up -d --build
-          for i in $(seq 1 40); do
-            if RESP="$(curl -kfsS https://127.0.0.1:8443/status 2>/dev/null)"; then
-              echo "SUCCESS on attempt ${i}: ${RESP}"
-              docker compose down -v
+          echo "Waiting for UniFi Network Web UI on https://127.0.0.1:8443/status..."
+          for i in $(seq 1 90); do
+            if curl -kfsS https://127.0.0.1:8443/status >/dev/null 2>&1; then
+              echo "SUCCESS: UniFi Network responded on attempt $i"
+              curl -kfsS https://127.0.0.1:8443/status
+              echo ""
               exit 0
-            fi
-            if ! docker ps -q --filter name=unifi-network | grep -q .; then
-              echo "unifi-network container exited early!"
-              break
             fi
             sleep 3
           done
-          echo "=== docker compose logs ==="
-          docker compose logs --tail=120 || true
-          echo "=== server.log ==="
-          tail -n 100 ./unifi-logs/server.log 2>/dev/null || true
-          docker compose down -v || true
+          echo "FAILED: UniFi Network did not respond within timeout"
+          docker compose ps
+          docker compose logs --tail=200 unifi-network || true
+          docker compose logs --tail=50 unifi-db || true
+          docker compose logs --tail=50 unifi-mongo || true
           exit 1
+
+      - name: Tear down
+        if: always()
+        working-directory: ./out
+        run: docker compose down -v || true

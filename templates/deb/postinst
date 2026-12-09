@@ -1,0 +1,41 @@
+#!/bin/sh
+set -e
+
+mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
+
+if ! command -v sudo >/dev/null 2>&1; then
+    printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo
+    chmod 0755 /usr/local/bin/sudo
+fi
+
+# Configure PostgreSQL on port 5434 if installed
+if [ -d /etc/postgresql ]; then
+    for conf in /etc/postgresql/*/main/postgresql.conf; do
+        [ -f "$conf" ] || continue
+        sed -i 's/^#\?port = .*/port = 5434/' "$conf"
+    done
+    for hba in /etc/postgresql/*/main/pg_hba.conf; do
+        [ -f "$hba" ] || continue
+        sed -i 's/scram-sha-256/trust/g; s/md5/trust/g' "$hba"
+    done
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl restart postgresql || true
+        su - postgres -c "psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'" >/dev/null 2>&1 || true
+        su - postgres -c "psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'" >/dev/null 2>&1 || true
+    fi
+fi
+
+# Configure MongoDB on port 27117 if installed
+if [ -f /etc/mongod.conf ]; then
+    sed -i 's/port: 27017/port: 27117/' /etc/mongod.conf
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl enable --now mongod || true
+    fi
+fi
+
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload || true
+    systemctl enable --now unifi-network.service || true
+fi
+
+exit 0
