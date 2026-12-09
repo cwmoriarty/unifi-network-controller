@@ -5,6 +5,8 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  schedule:
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,35 @@ jobs:
           go-version: "1.24"
       - name: Run unit tests
         run: go test -v ./...
+
+  check-upstream:
+    needs: test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Detect upstream UniFi Network Controller version from latest UniFi OS Server
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          go build -o /tmp/unc ./cmd/unifi-network-controller
+          INFO_JSON="$(/tmp/unc inspect --version latest --arch amd64 --json)"
+          echo "$INFO_JSON"
+          NET_VER="$(echo "$INFO_JSON" | jq -r '.network_version')"
+          UOS_VER="$(echo "$INFO_JSON" | jq -r '.uos_version')"
+          TAG="v${NET_VER}"
+          if git rev-parse "$TAG" >/dev/null 2>&1 || gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Upstream UniFi Network Controller ${NET_VER} (from UniFi OS Server ${UOS_VER})"
+          git push origin "$TAG"
 
   release:
     needs: test
