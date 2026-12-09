@@ -11,32 +11,63 @@ on:
 jobs:
   docker-boot-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
-      - name: Inspect 11.1.61 .deb service unit and ace.jar mongoDbRunning condition
+      - name: Build CLI and extract UniFi Network ${{ inputs.version || '11.1.61' }}
         run: |
           set -euo pipefail
           go build -o /tmp/unifi-network-controller ./cmd/unifi-network-controller
-          /tmp/unifi-network-controller extract --version "${{ inputs.version || '11.1.61' }}" --arch amd64 --cache-dir ./cache --output ./out
-          DEB="$(ls ./cache/*.deb | head -n 1)"
-          echo "=== systemd unit & defaults in ${DEB} ==="
-          dpkg-deb -x "$DEB" /tmp/deb-root
-          find /tmp/deb-root/lib/systemd /tmp/deb-root/etc -maxdepth 4 -type f 2>/dev/null | while read -r f; do
-            echo "--- $f ---"
-            cat "$f"
+          /tmp/unifi-network-controller build \
+            --version "${{ inputs.version || '11.1.61' }}" \
+            --arch amd64 \
+            --output ./out \
+            --docker-build docker
+      - name: Boot 11.1.61 with unifi.service JVM flags (mongodb mode)
+        run: |
+          set -euo pipefail
+          VER="${{ inputs.version || '11.1.61' }}"
+          docker run -d --name unifi-boot-test \
+            -p 8443:8443 -p 8081:8081 \
+            -w /usr/lib/unifi \
+            --entrypoint /bin/bash "unifi-network:${VER}" -c '
+              mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
+              exec java \
+                -Dfile.encoding=UTF-8 \
+                -Djava.awt.headless=true \
+                -Dapple.awt.UIElement=true \
+                -Dunifi.core.enabled=false \
+                -Dunifi.mongodb.service.enabled=false \
+                -Dunifi.rmq.enabled=false \
+                -Dunifi.active.db.mode=mongodb \
+                -Xmx1024M -XX:+UseParallelGC -XX:+ExitOnOutOfMemoryError \
+                --add-opens java.base/java.lang=ALL-UNNAMED \
+                --add-opens java.base/java.time=ALL-UNNAMED \
+                --add-opens java.base/sun.security.util=ALL-UNNAMED \
+                --add-opens java.base/java.io=ALL-UNNAMED \
+                --add-opens java.rmi/sun.rmi.transport=ALL-UNNAMED \
+                -jar /usr/lib/unifi/lib/ace.jar
+            '
+          for i in $(seq 1 35); do
+            if RESP="$(curl -kfsS https://127.0.0.1:8443/status 2>/dev/null || curl -fsS http://127.0.0.1:8081/status 2>/dev/null)"; then
+              echo "SUCCESS (mongodb mode) on attempt ${i}: ${RESP}"
+              docker rm -f unifi-boot-test
+              exit 0
+            fi
+            if ! docker ps -q --filter name=unifi-boot-test | grep -q .; then
+              echo "Container exited early!"
+              break
+            fi
+            sleep 3
           done
-          echo "=== Searching ace.jar for mongoDbRunning ==="
-          mkdir -p /tmp/ace-unpack
-          unzip -q /tmp/deb-root/usr/lib/unifi/lib/ace.jar 'BOOT-INF/classes/com/ubnt/service/u/*' 'BOOT-INF/classes/application*' -d /tmp/ace-unpack || true
-          echo "=== application properties in ace.jar ==="
-          ls -la /tmp/ace-unpack/BOOT-INF/classes/application* 2>/dev/null || true
-          head -n 80 /tmp/ace-unpack/BOOT-INF/classes/application* 2>/dev/null || true
-          echo "=== Classes referencing mongoDbRunning ==="
-          grep -rl "mongoDbRunning" /tmp/ace-unpack/BOOT-INF/classes/ 2>/dev/null | while read -r cls; do
-            echo "--- $cls ---"
-            javap -v "$cls" | grep -E "mongoDbRunning|Conditional|Profile|DependsOn|Value|Property|@Bean|unifi\.|db\.mongo" | head -n 60
-          done
+          echo "=== docker logs ==="
+          docker logs unifi-boot-test | tail -n 100 || true
+          echo "=== server.log ==="
+          docker cp unifi-boot-test:/usr/lib/unifi/logs/server.log /tmp/server.log 2>/dev/null && tail -n 80 /tmp/server.log || true
+          echo "=== mongod.log ==="
+          docker cp unifi-boot-test:/usr/lib/unifi/logs/mongod.log /tmp/mongod.log 2>/dev/null && tail -n 60 /tmp/mongod.log || true
+          docker rm -f unifi-boot-test || true
+          exit 1
