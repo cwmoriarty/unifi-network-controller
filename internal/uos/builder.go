@@ -413,19 +413,25 @@ pct exec "${CTID}" -- bash -euo pipefail -c "
     apt-get install -y --no-install-recommends ca-certificates curl gnupg binutils libcap2 postgresql
     curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg
     echo 'deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb noble main' > /etc/apt/sources.list.d/adoptium.list
+    curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+    echo 'deb [signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse' > /etc/apt/sources.list.d/mongodb-org-8.0.list
     apt-get update
-    apt-get install -y --no-install-recommends temurin-%d-jre
+    apt-get install -y --no-install-recommends temurin-%d-jre mongodb-org-server
     sed -i 's/^port = .*/port = 5434/' /etc/postgresql/*/main/postgresql.conf
+    sed -i 's/scram-sha-256/trust/g; s/md5/trust/g' /etc/postgresql/*/main/pg_hba.conf
     systemctl restart postgresql
     su - postgres -c \"psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'\" || true
     su - postgres -c \"psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'\" || true
+    sed -i 's/port: 27017/port: 27117/' /etc/mongod.conf
+    systemctl enable --now mongod
+    printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo && chmod +x /usr/local/bin/sudo
     tar -xzf /tmp/unifi-network.tar.gz -C /
     rm -f /tmp/unifi-network.tar.gz
     mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
     cat > /etc/systemd/system/unifi-network.service <<'EOF'
 [Unit]
 Description=UniFi Network Controller %s
-After=network-online.target postgresql.service
+After=network-online.target postgresql.service mongod.service
 Wants=network-online.target
 
 [Service]

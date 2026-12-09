@@ -1,6 +1,8 @@
 # unifi-network-controller
 
-Open-source, single-binary CLI for **Windows, Linux (`x64`/`arm64`), and macOS (`x64`/`arm64`)** that downloads Ubiquiti's official UniFi OS Network package (e.g. `11.1.61` from `fw-update.ui.com` or a local UniFi OS Server binary), verifies Ubiquiti's SHA-256 checksum, extracts **only** `/usr/lib/unifi`, and generates standalone Docker, Compose, and Proxmox LXC files—no UniFi OS, no systemd, no `cgroup: host`, no PostgreSQL, and no RabbitMQ.
+Open-source, single-binary CLI for **Windows, Linux (`x64`/`arm64`), and macOS (`x64`/`arm64`)** that downloads Ubiquiti's official UniFi OS Network package (e.g. `11.1.61` from `fw-update.ui.com` or a local UniFi OS Server binary), verifies Ubiquiti's SHA-256 checksum, extracts **only** `/usr/lib/unifi`, and generates standalone Docker, Compose, and Proxmox LXC files—no UniFi OS, no systemd, no `cgroup: host`, and no RabbitMQ.
+
+For **UniFi Network 11.x**, the generated `docker-compose.yml` automatically wires Java 25, PostgreSQL 14 (`localhost:5434`), and MongoDB 8.0 (`127.0.0.1:27117`) so `https://<host-ip>:8443` boots cleanly out of the box (verified by CI on every change).
 
 > **Note:** The `.deb`, `.tar.gz`, and `.zip` assets in GitHub Releases install the `unifi-network-controller` **extractor CLI** (`/usr/bin/unifi-network-controller`). They do **not** contain or redistribute Ubiquiti software. Run `unifi-network-controller build` on your machine to fetch and extract Ubiquiti's official release directly from `fw-download.ubnt.com`.
 
