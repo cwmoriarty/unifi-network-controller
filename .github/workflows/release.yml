@@ -116,10 +116,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          NOTES="Open-source extractor CLI built and attested by GitHub Actions for upstream UniFi Network Controller ${TAG#v}. These packages install the \`unifi-network-controller\` CLI (no Ubiquiti binaries are redistributed); run \`unifi-network-controller build\` to download directly from Ubiquiti, verify SHA-256, and generate standalone Docker/LXC files."
           if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --notes "$NOTES"
             gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt --clobber
           else
             gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/*.deb dist/checksums.txt \
               --title "unifi-network-controller ${TAG}" \
-              --generate-notes
+              --notes "$NOTES"
           fi

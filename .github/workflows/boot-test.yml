@@ -1,0 +1,53 @@
+name: Boot Test (11.x Container)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "UniFi Network version to extract and boot-test"
+        type: string
+        default: "11.1.61"
+
+jobs:
+  docker-boot-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Build CLI and extract UniFi Network ${{ inputs.version || '11.1.61' }}
+        run: |
+          set -euo pipefail
+          go build -o /tmp/unifi-network-controller ./cmd/unifi-network-controller
+          /tmp/unifi-network-controller build \
+            --version "${{ inputs.version || '11.1.61' }}" \
+            --arch amd64 \
+            --output ./out \
+            --docker-build docker
+      - name: Boot extracted container and verify /status endpoint
+        run: |
+          set -euo pipefail
+          VER="${{ inputs.version || '11.1.61' }}"
+          docker run -d --name unifi-boot-test -p 8443:8443 "unifi-network:${VER}"
+          for i in $(seq 1 40); do
+            if RESP="$(curl -kfsS https://127.0.0.1:8443/status 2>/dev/null)"; then
+              echo "SUCCESS on attempt ${i}: ${RESP}"
+              docker rm -f unifi-boot-test
+              exit 0
+            fi
+            if ! docker ps -q --filter name=unifi-boot-test | grep -q .; then
+              echo "Container exited early!"
+              break
+            fi
+            sleep 3
+          done
+          echo "=== docker logs ==="
+          docker logs unifi-boot-test || true
+          echo "=== server.log ==="
+          docker exec unifi-boot-test tail -n 100 /usr/lib/unifi/logs/server.log 2>/dev/null || true
+          echo "=== mongod.log ==="
+          docker exec unifi-boot-test tail -n 100 /usr/lib/unifi/logs/mongod.log 2>/dev/null || true
+          docker rm -f unifi-boot-test || true
+          exit 1
