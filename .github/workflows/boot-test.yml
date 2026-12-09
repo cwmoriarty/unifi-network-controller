@@ -34,14 +34,14 @@ jobs:
             -e POSTGRES_HOST_AUTH_METHOD=trust \
             -e POSTGRES_USER=postgres \
             -e POSTGRES_DB=unifi-network \
-            postgres:14
+            postgres:14 -c port=5434
           for i in $(seq 1 20); do
-            docker exec unifi-pg pg_isready -U postgres && break
+            docker exec unifi-pg pg_isready -p 5434 -U postgres && break
             sleep 1
           done
-          docker exec unifi-pg psql -U postgres -c "CREATE ROLE unifi WITH SUPERUSER LOGIN;" || true
-          docker exec unifi-pg psql -U postgres -c "CREATE DATABASE \"unifi-network\" OWNER unifi;" || true
-          docker exec unifi-pg psql -U postgres -c "CREATE DATABASE \"unifi\" OWNER unifi;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE ROLE unifi WITH SUPERUSER LOGIN;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi-network\" OWNER unifi;" || true
+          docker exec unifi-pg psql -p 5434 -U postgres -c "CREATE DATABASE \"unifi\" OWNER unifi;" || true
 
           docker run -d --name unifi-boot-test --network host \
             -w /usr/lib/unifi \
