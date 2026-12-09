@@ -52,6 +52,15 @@ To extract only the `/usr/lib/unifi` `.tar.gz` archive without generating contai
 unifi-network-controller extract --input ./unifi-os-server-linux-x64 --output ./out
 ```
 
+## Verifying Integrity
+
+- **CLI binaries:** Every release built by GitHub Actions includes `checksums.txt` and SLSA build provenance attestations (`actions/attest-build-provenance`). Verify any downloaded asset with:
+  ```bash
+  sha256sum -c checksums.txt --ignore-missing
+  gh attestation verify unifi-network-controller_11.1.61_amd64.deb --repo cwmoriarty/unifi-network-controller
+  ```
+- **Ubiquiti payload:** This repository never redistributes Ubiquiti binaries. The CLI downloads directly from `https://fw-download.ubnt.com` and verifies Ubiquiti's published `sha256_checksum` before extraction.
+
 ## Build from Source
 
 Requires Go 1.24+ (zero external dependencies):

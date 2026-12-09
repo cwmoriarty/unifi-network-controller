@@ -26,22 +26,25 @@ var PinnedAppReleases = []Release{
 		Arch:     "amd64",
 		URL:      "https://fw-download.ubnt.com/data/unifi/80d2-uos-deb13-amd64-11.1.61-38169-1-8703feb2-9c14-5685-8c5f-6e306d29d752.deb",
 		Filename: "80d2-uos-deb13-amd64-11.1.61-38169-1-8703feb2-9c14-5685-8c5f-6e306d29d752.deb",
+		SHA256:   "3f83b641128fac9f8ef7516ad2d42cb7d329a5b88ce7cba7689bb0fd733ba1c2",
 	},
 	{
 		Version:  "11.1.61",
 		Arch:     "arm64",
 		URL:      "https://fw-download.ubnt.com/data/unifi/d53b-uos-deb13-arm64-11.1.61-38169-1-85fe95bf-3fac-5771-a2d2-eec31f63b656.deb",
 		Filename: "d53b-uos-deb13-arm64-11.1.61-38169-1-85fe95bf-3fac-5771-a2d2-eec31f63b656.deb",
+		SHA256:   "3f83b641128fac9f8ef7516ad2d42cb7d329a5b88ce7cba7689bb0fd733ba1c2",
 	},
 }
 
 type fwAPIResponse struct {
 	Embedded struct {
 		Firmware []struct {
-			Version  string `json:"version"`
-			Channel  string `json:"channel"`
-			Platform string `json:"platform"`
-			Links    struct {
+			Version        string `json:"version"`
+			Channel        string `json:"channel"`
+			Platform       string `json:"platform"`
+			SHA256Checksum string `json:"sha256_checksum"`
+			Links          struct {
 				Data struct {
 					Href string `json:"href"`
 				} `json:"data"`
@@ -75,6 +78,7 @@ func ParseUnifiAppAPI(rawJSON string) ([]Release, error) {
 			Arch:     arch,
 			URL:      fw.Links.Data.Href,
 			Filename: parts[len(parts)-1],
+			SHA256:   strings.ToLower(strings.TrimSpace(fw.SHA256Checksum)),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

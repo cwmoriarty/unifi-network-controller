@@ -52,7 +52,7 @@ func resolveSource(source, input, ver, arch, cacheDir string, force bool) (strin
 	dest := filepath.Join(cacheDir, rel.Filename)
 	fmt.Fprintf(os.Stderr, "Resolving UniFi Network %s (%s) from %s\n", rel.Version, rel.Arch, rel.URL)
 	lastPct := -10
-	err = uos.DownloadFile(rel.URL, dest, force, func(done, total int64) {
+	err = uos.DownloadFile(rel.URL, dest, rel.SHA256, force, func(done, total int64) {
 		if total > 0 {
 			pct := int(done * 100 / total)
 			if pct >= lastPct+10 || pct == 100 {
@@ -63,6 +63,9 @@ func resolveSource(source, input, ver, arch, cacheDir string, force bool) (strin
 	})
 	if err != nil {
 		return "", "", err
+	}
+	if rel.SHA256 != "" {
+		fmt.Fprintf(os.Stderr, "Verified Ubiquiti SHA-256: %s\n", rel.SHA256)
 	}
 	return dest, rel.Version, nil
 }

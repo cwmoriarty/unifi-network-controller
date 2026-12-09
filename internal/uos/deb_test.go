@@ -137,3 +137,29 @@ func TestParseUOSDebFeedAndExtract11xDeb(t *testing.T) {
 		t.Fatalf("unwanted files leaked: %v", seen)
 	}
 }
+
+func TestSHA256ParsingAndVerification(t *testing.T) {
+	apiJSON := `{"_embedded":{"firmware":[
+		{"version":"v11.1.61-38169-1","channel":"release","platform":"uos-deb13-amd64","sha256_checksum":"3f83b641128fac9f8ef7516ad2d42cb7d329a5b88ce7cba7689bb0fd733ba1c2","_links":{"data":{"href":"https://fw-download.ubnt.com/data/unifi/80d2-uos-deb13-amd64-11.1.61.deb"}}}
+	]}}`
+	rels, err := ParseUnifiAppAPI(apiJSON)
+	if err != nil {
+		t.Fatalf("ParseUnifiAppAPI: %v", err)
+	}
+	if rels[0].SHA256 != "3f83b641128fac9f8ef7516ad2d42cb7d329a5b88ce7cba7689bb0fd733ba1c2" {
+		t.Fatalf("missing parsed sha256: %+v", rels[0])
+	}
+
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "sample.bin")
+	if err := os.WriteFile(p, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// sha256("hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+	if err := VerifyFileSHA256(p, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"); err != nil {
+		t.Fatalf("expected valid sha256, got: %v", err)
+	}
+	if err := VerifyFileSHA256(p, "0000000000000000000000000000000000000000000000000000000000000000"); err == nil {
+		t.Fatal("expected sha256 mismatch error, got nil")
+	}
+}

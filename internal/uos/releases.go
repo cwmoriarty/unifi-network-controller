@@ -1,6 +1,8 @@
 package uos
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +30,7 @@ type Release struct {
 	Arch     string `json:"arch"`
 	URL      string `json:"url"`
 	Filename string `json:"filename"`
+	SHA256   string `json:"sha256,omitempty"`
 }
 
 var PinnedReleases = []Release{
@@ -214,10 +217,33 @@ func ResolveUOSRelease(version, arch string, fetcher func() (string, error)) (Re
 	return Release{}, fmt.Errorf("UniFi OS Server %q for %s not found on %s", version, normArch, UIDownloadURL)
 }
 
-func DownloadFile(url, dest string, force bool, progress func(done, total int64)) error {
+func VerifyFileSHA256(filePath, expectedHex string) error {
+	expected := strings.ToLower(strings.TrimSpace(expectedHex))
+	if expected == "" {
+		return nil
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	actual := hex.EncodeToString(h.Sum(nil))
+	if actual != expected {
+		return fmt.Errorf("SHA-256 mismatch for %s: got %s, expected %s", filePath, actual, expected)
+	}
+	return nil
+}
+
+func DownloadFile(url, dest, expectedSHA256 string, force bool, progress func(done, total int64)) error {
 	if !force {
 		if st, err := os.Stat(dest); err == nil && st.Size() > 0 {
-			return nil
+			if expectedSHA256 == "" || VerifyFileSHA256(dest, expectedSHA256) == nil {
+				return nil
+			}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -273,6 +299,9 @@ func DownloadFile(url, dest string, force bool, progress func(done, total int64)
 	}
 	if total > 0 && done != total {
 		return fmt.Errorf("incomplete download: got %d bytes, expected %d", done, total)
+	}
+	if err := VerifyFileSHA256(part, expectedSHA256); err != nil {
+		return err
 	}
 	return os.Rename(part, dest)
 }
