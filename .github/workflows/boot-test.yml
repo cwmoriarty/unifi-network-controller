@@ -15,8 +15,9 @@ jobs:
 
       - name: Run shellcheck and unit tests
         run: |
-          shellcheck build.sh scripts/test.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          shellcheck build.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
           ./scripts/test.sh
+          ./build.sh --source uos-installer --list | grep -q 'uos-installer'
 
       - name: Extract latest UniFi Network 11.x and build standalone .deb
         run: |
@@ -24,6 +25,16 @@ jobs:
           ls -lh ./out
           dpkg-deb --info ./out/unifi-network-controller_*_amd64.deb
           dpkg-deb --contents ./out/unifi-network-controller_*_amd64.deb | grep -q './usr/lib/unifi/lib/ace.jar'
+
+      - name: Verify .deb unpacks cleanly in Ubuntu 24.04 container
+        run: |
+          DEB_NAME="$(basename ./out/unifi-network-controller_*_amd64.deb)"
+          docker run --rm -v "${PWD}/out:/pkg:ro" ubuntu:24.04 bash -euo pipefail -c "
+            dpkg --unpack /pkg/${DEB_NAME}
+            test -f /usr/lib/unifi/lib/ace.jar
+            test -x /usr/local/bin/unifi-network-run
+            test -f /lib/systemd/system/unifi-network.service
+          "
 
       - name: Boot standalone 11.x container via Docker Compose
         working-directory: ./out

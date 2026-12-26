@@ -36,6 +36,11 @@ services:
     command: ["mongod", "--port", "27117", "--bind_ip", "127.0.0.1"]
     volumes:
       - ./mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--port", "27117", "--eval", "db.runCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   unifi-network:
     build:
@@ -50,7 +55,7 @@ services:
       unifi-db:
         condition: service_healthy
       unifi-mongo:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     environment:
       - TZ=America/New_York

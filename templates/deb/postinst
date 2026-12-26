@@ -8,24 +8,32 @@ if ! command -v sudo >/dev/null 2>&1; then
     chmod 0755 /usr/local/bin/sudo
 fi
 
-# Configure PostgreSQL on port 5434 if installed
-if [ -d /etc/postgresql ]; then
-    for conf in /etc/postgresql/*/main/postgresql.conf; do
-        [ -f "$conf" ] || continue
-        sed -i 's/^#\?port = .*/port = 5434/' "$conf"
-    done
-    for hba in /etc/postgresql/*/main/pg_hba.conf; do
-        [ -f "$hba" ] || continue
-        sed -i 's/scram-sha-256/trust/g; s/md5/trust/g' "$hba"
-    done
-    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl restart postgresql || true
-        su - postgres -c "psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'" >/dev/null 2>&1 || true
-        su - postgres -c "psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'" >/dev/null 2>&1 || true
+# Create a dedicated PostgreSQL cluster on port 5434 (do not modify the host's 'main' cluster)
+if command -v pg_createcluster >/dev/null 2>&1 && [ -d /etc/postgresql ]; then
+    PG_VER="$(ls /etc/postgresql | sort -V | tail -n 1)"
+    if [ -n "$PG_VER" ]; then
+        if [ ! -d "/etc/postgresql/${PG_VER}/unifi" ]; then
+            pg_createcluster "$PG_VER" unifi --port=5434 || true
+        fi
+        HBA="/etc/postgresql/${PG_VER}/unifi/pg_hba.conf"
+        if [ -f "$HBA" ] && ! grep -q 'unifi_network_admin' "$HBA"; then
+            {
+                echo "host all unifi_network_admin 127.0.0.1/32 trust"
+                echo "host all unifi_network_admin ::1/128 trust"
+                cat "$HBA"
+            } > "${HBA}.tmp" && mv "${HBA}.tmp" "$HBA"
+            chown postgres:postgres "$HBA"
+            chmod 0640 "$HBA"
+        fi
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl enable --now "postgresql@${PG_VER}-unifi.service" || true
+            su - postgres -c "psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'" >/dev/null 2>&1 || true
+            su - postgres -c "psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'" >/dev/null 2>&1 || true
+        fi
     fi
 fi
 
-# Configure MongoDB on port 27117 if installed
+# Configure MongoDB on loopback port 27117 if installed
 if [ -f /etc/mongod.conf ]; then
     sed -i 's/port: 27017/port: 27117/' /etc/mongod.conf
     if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
@@ -33,7 +41,20 @@ if [ -f /etc/mongod.conf ]; then
     fi
 fi
 
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+# Warn clearly if Java 25 or MongoDB 8.0 is not yet installed
+MISSING=""
+if ! command -v java >/dev/null 2>&1; then
+    MISSING="${MISSING} temurin-25-jre"
+fi
+if ! command -v mongod >/dev/null 2>&1; then
+    MISSING="${MISSING} mongodb-org-server"
+fi
+
+if [ -n "$MISSING" ]; then
+    echo "NOTE: UniFi Network 11.x requires:${MISSING}" >&2
+    echo "Install Adoptium Temurin 25 JRE and MongoDB 8.0, then run:" >&2
+    echo "  sudo systemctl enable --now unifi-network.service" >&2
+elif [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload || true
     systemctl enable --now unifi-network.service || true
 fi

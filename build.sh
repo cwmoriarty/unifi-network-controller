@@ -2,10 +2,12 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-FW_API_URL="${UNIFI_FW_API_URL:-https://fw-update.ui.com/api/firmware-latest?filter=eq~~product~~unifi}"
+FW_DEB_API_URL="${UNIFI_FW_API_URL:-https://fw-update.ui.com/api/firmware-latest?filter=eq~~product~~unifi}"
+FW_UOS_API_URL="${UNIFI_UOS_API_URL:-https://fw-update.ui.com/api/firmware-latest?filter=eq~~product~~unifi-os-server}"
 CACHE_DIR="${UNIFI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/unifi-network-controller}"
 
 VERSION="latest"
+SOURCE="auto"
 ARCH=""
 INPUT_PATH=""
 OUT_DIR="./out"
@@ -18,20 +20,23 @@ usage() {
     cat <<'EOF'
 Usage: ./build.sh [options]
 
-Downloads Ubiquiti's official UniFi Network 11.x package (verifying SHA-256),
+Downloads Ubiquiti's official UniFi Network 11.x release (verifying SHA-256),
 extracts /usr/lib/unifi directly (no re-compression), and generates standalone
 Docker, Compose, Proxmox LXC, and/or Debian (.deb) files.
 
 Options:
-  --list                List available Ubiquiti 11.x releases and exit
-  --version <ver>       Version to fetch (default: latest)
-  --arch <amd64|arm64>  Target architecture (default: host arch)
-  --input <path>        Use a local .deb or UniFi OS Server ELF+ZIP binary
-  --output <dir>        Output directory (default: ./out)
-  --deb                 Also build a standalone Debian .deb package
-  --deb-only            Only build the standalone Debian .deb package
-  --no-cache            Bypass local download cache
-  -h, --help            Show this help
+  --list                      List available Ubiquiti releases and exit
+  --source <auto|uos-deb|uos-installer>
+                              Upstream source (default: auto; tries uos-deb13,
+                              falls back to full UniFi OS Server ELF+ZIP)
+  --version <ver>             Version to fetch (default: latest)
+  --arch <amd64|arm64>        Target architecture (default: host arch)
+  --input <path>              Use a local .deb or UniFi OS Server ELF+ZIP binary
+  --output <dir>              Output directory (default: ./out)
+  --deb                       Also build a standalone Debian .deb package
+  --deb-only                  Only build the standalone Debian .deb package
+  --no-cache                  Bypass local download/extraction cache
+  -h, --help                  Show this help
 EOF
 }
 
@@ -54,6 +59,7 @@ sha256_file() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --list) LIST_ONLY=1; shift ;;
+        --source) SOURCE="$2"; shift 2 ;;
         --version) VERSION="$2"; shift 2 ;;
         --arch) ARCH="$2"; shift 2 ;;
         --input) INPUT_PATH="$2"; shift 2 ;;
@@ -73,13 +79,17 @@ if [[ "$ARCH" != "amd64" && "$ARCH" != "arm64" ]]; then
     echo "Error: --arch must be amd64 or arm64 (got: $ARCH)" >&2
     exit 1
 fi
+if [[ "$SOURCE" != "auto" && "$SOURCE" != "uos-deb" && "$SOURCE" != "uos-installer" ]]; then
+    echo "Error: --source must be auto, uos-deb, or uos-installer (got: $SOURCE)" >&2
+    exit 1
+fi
 
-query_ubiquiti() {
+query_deb_feed() {
     local mode="$1"
     local req_arch="$2"
     local req_ver="$3"
     local feed_json
-    feed_json="$(curl -fsSL "$FW_API_URL")"
+    feed_json="$(curl -fsSL "$FW_DEB_API_URL")"
     python3 -c '
 import json, re, sys
 
@@ -111,7 +121,7 @@ entries.sort(key=lambda e: (ver_key(e[0]), e[1]), reverse=True)
 
 if mode == "list":
     for ver, arch, sha, url in entries:
-        print(f"{ver}\t{arch}\t{sha[:16]}...\t{url}")
+        print(f"uos-deb\t{ver}\t{arch}\t{sha[:16]}...\t{url}")
     sys.exit(0)
 
 matches = [e for e in entries if e[1] == req_arch]
@@ -120,16 +130,75 @@ if req_ver != "latest":
     matches = [e for e in matches if e[0] == req_norm]
 
 if not matches:
-    print(f"Error: no uos-deb13 release found for arch={req_arch} version={req_ver}", file=sys.stderr)
-    sys.exit(1)
+    sys.exit(2)
 
 ver, arch, sha, url = matches[0]
-print(f"{ver}\t{sha}\t{url}")
+print(f"uos-deb\t{ver}\t{sha}\t{url}")
+' "$mode" "$req_arch" "$req_ver" <<<"$feed_json"
+}
+
+query_uos_feed() {
+    local mode="$1"
+    local req_arch="$2"
+    local req_ver="$3"
+    local feed_json
+    feed_json="$(curl -fsSL "$FW_UOS_API_URL")"
+    python3 -c '
+import json, re, sys
+
+mode, req_arch, req_ver = sys.argv[1], sys.argv[2], sys.argv[3]
+data = json.load(sys.stdin)
+items = data.get("_embedded", {}).get("firmware", [])
+
+plat_map = {"linux-x64": "amd64", "linux-arm64": "arm64"}
+
+def norm_ver(v):
+    v = v.lstrip("v")
+    m = re.match(r"(\d+\.\d+\.\d+)", v)
+    return m.group(1) if m else v
+
+def ver_key(v):
+    return tuple(int(p) for p in re.findall(r"\d+", v))
+
+entries = []
+for item in items:
+    plat = item.get("platform", "")
+    arch = plat_map.get(plat)
+    if not arch:
+        continue
+    url = item.get("_links", {}).get("data", {}).get("href", "")
+    sha = item.get("sha256_checksum", "").strip().lower()
+    ver = norm_ver(item.get("version", ""))
+    if url and ver:
+        entries.append((ver, arch, sha, url))
+
+entries.sort(key=lambda e: (ver_key(e[0]), e[1]), reverse=True)
+
+if mode == "list":
+    for ver, arch, sha, url in entries:
+        print(f"uos-installer\t{ver}\t{arch}\t{sha[:16]}...\t{url}")
+    sys.exit(0)
+
+matches = [e for e in entries if e[1] == req_arch]
+if req_ver != "latest":
+    req_norm = norm_ver(req_ver)
+    matches = [e for e in matches if e[0] == req_norm]
+
+if not matches:
+    sys.exit(2)
+
+ver, arch, sha, url = matches[0]
+print(f"uos-installer\t{ver}\t{sha}\t{url}")
 ' "$mode" "$req_arch" "$req_ver" <<<"$feed_json"
 }
 
 if [[ "$LIST_ONLY" -eq 1 ]]; then
-    query_ubiquiti "list" "$ARCH" "$VERSION"
+    if [[ "$SOURCE" == "uos-deb" || "$SOURCE" == "auto" ]]; then
+        query_deb_feed "list" "$ARCH" "$VERSION" || true
+    fi
+    if [[ "$SOURCE" == "uos-installer" || "$SOURCE" == "auto" ]]; then
+        query_uos_feed "list" "$ARCH" "$VERSION" || true
+    fi
     exit 0
 fi
 
@@ -171,8 +240,6 @@ decompress_stream() {
 
 extract_from_deb() {
     local deb_file="$1"
-
-    # Stream data.tar.* directly out of the ar archive using multi-threaded decompression
     local members data_member ctrl_member
     members="$(ar t "$deb_file")"
     data_member="$(printf '%s\n' "$members" | grep -m1 '^data\.tar')"
@@ -191,7 +258,6 @@ extract_from_deb() {
             | sed -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+).*/\1/' || true)"
     fi
 
-    # Single-pass streaming extract of /usr/lib/unifi
     ar p "$deb_file" "$data_member" \
         | decompress_stream "$data_member" \
         | tar -xf - -C "$STAGING_ROOT" ./usr/lib/unifi 2>/dev/null \
@@ -203,11 +269,10 @@ extract_from_deb() {
 extract_from_uos_elf_zip() {
     local bin_file="$1"
     DETECTED_VERSION="$(python3 - "$bin_file" "$STAGING_ROOT" <<'PY'
-import io, json, os, re, shutil, sys, tarfile, zipfile
+import json, os, re, shutil, sys, tarfile, zipfile
 
 bin_path, out_root = sys.argv[1], sys.argv[2]
 
-# Check only the tail (max 66 KB) for ZIP EOCD instead of reading the entire file into RAM
 with open(bin_path, "rb") as f:
     f.seek(0, os.SEEK_END)
     size = f.tell()
@@ -221,7 +286,6 @@ with zipfile.ZipFile(bin_path, "r") as zf:
         raise RuntimeError("No container image tarball found inside UniFi OS Server binary")
     img_name = next((n for n in tar_names if "unifi-os" in n.lower()), tar_names[0])
 
-    # Stream inner container tar directly from the ZIP member
     with zf.open(img_name, "r") as img_stream:
         with tarfile.open(fileobj=img_stream, mode="r:*") as outer:
             names = {m.name: m for m in outer.getmembers()}
@@ -290,6 +354,14 @@ PY
 )"
 }
 
+clone_tree() {
+    local src="$1"
+    local dst="$2"
+    cp -cR "$src" "$dst" 2>/dev/null \
+        || cp -al "$src" "$dst" 2>/dev/null \
+        || cp -a "$src" "$dst"
+}
+
 if [[ -n "$INPUT_PATH" ]]; then
     if [[ ! -f "$INPUT_PATH" ]]; then
         echo "Error: input file not found: $INPUT_PATH" >&2
@@ -304,24 +376,41 @@ if [[ -n "$INPUT_PATH" ]]; then
         extract_from_uos_elf_zip "$INPUT_PATH"
     fi
 else
-    echo "Resolving Ubiquiti uos-deb13-${ARCH} (version: ${VERSION})..."
-    IFS=$'\t' read -r RESOLVED_VER EXPECTED_SHA DOWNLOAD_URL < <(query_ubiquiti "resolve" "$ARCH" "$VERSION")
+    RESOLVED_LINE=""
+    if [[ "$SOURCE" == "uos-deb" ]]; then
+        RESOLVED_LINE="$(query_deb_feed "resolve" "$ARCH" "$VERSION")"
+    elif [[ "$SOURCE" == "uos-installer" ]]; then
+        RESOLVED_LINE="$(query_uos_feed "resolve" "$ARCH" "$VERSION")"
+    else
+        if RESOLVED_LINE="$(query_deb_feed "resolve" "$ARCH" "$VERSION" 2>/dev/null)"; then
+            :
+        else
+            echo "uos-deb13 feed unavailable for ${VERSION}; falling back to UniFi OS Server ELF+ZIP..."
+            RESOLVED_LINE="$(query_uos_feed "resolve" "$ARCH" "$VERSION")"
+        fi
+    fi
 
-    EXTRACTED_CACHE="${CACHE_DIR}/unifi_${RESOLVED_VER}_${ARCH}_${EXPECTED_SHA:0:12}"
+    if [[ -z "$RESOLVED_LINE" ]]; then
+        echo "Error: could not resolve Ubiquiti release for arch=${ARCH} version=${VERSION} source=${SOURCE}" >&2
+        exit 1
+    fi
+
+    IFS=$'\t' read -r RESOLVED_KIND RESOLVED_VER EXPECTED_SHA DOWNLOAD_URL <<<"$RESOLVED_LINE"
+    SOURCE_LABEL="Ubiquiti ${RESOLVED_KIND}-${ARCH} (${RESOLVED_VER})"
+    EXTRACTED_CACHE="${CACHE_DIR}/unifi_${RESOLVED_KIND}_${RESOLVED_VER}_${ARCH}_${EXPECTED_SHA:0:12}"
+
     if [[ "$USE_CACHE" -eq 1 && -n "$EXPECTED_SHA" && -f "${EXTRACTED_CACHE}/.sha256" && "$(cat "${EXTRACTED_CACHE}/.sha256")" == "$EXPECTED_SHA" ]]; then
         echo "Using cached extracted payload (SHA-256 verified): ${EXTRACTED_CACHE}"
         mkdir -p "${STAGING_ROOT}/usr/lib"
-        cp -cR "${EXTRACTED_CACHE}/unifi" "${STAGING_ROOT}/usr/lib/unifi" 2>/dev/null \
-            || cp -al "${EXTRACTED_CACHE}/unifi" "${STAGING_ROOT}/usr/lib/unifi" 2>/dev/null \
-            || cp -a "${EXTRACTED_CACHE}/unifi" "${STAGING_ROOT}/usr/lib/unifi"
-        DETECTED_VERSION="$RESOLVED_VER"
+        clone_tree "${EXTRACTED_CACHE}/unifi" "${STAGING_ROOT}/usr/lib/unifi"
+        DETECTED_VERSION="$(cat "${EXTRACTED_CACHE}/.version" 2>/dev/null || echo "$RESOLVED_VER")"
     else
-        DEB_FILE="${WORK_DIR}/unifi_${RESOLVED_VER}_${ARCH}.deb"
-        echo "Downloading UniFi Network ${RESOLVED_VER} (${ARCH})..."
-        curl -fsSL -o "$DEB_FILE" "$DOWNLOAD_URL"
+        DL_FILE="${WORK_DIR}/upstream_${RESOLVED_KIND}_${RESOLVED_VER}_${ARCH}"
+        echo "Downloading ${SOURCE_LABEL}..."
+        curl -fsSL -o "$DL_FILE" "$DOWNLOAD_URL"
 
         if [[ -n "$EXPECTED_SHA" ]]; then
-            ACTUAL_SHA="$(sha256_file "$DEB_FILE")"
+            ACTUAL_SHA="$(sha256_file "$DL_FILE")"
             if [[ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]]; then
                 echo "Error: SHA-256 mismatch!" >&2
                 echo "  expected: $EXPECTED_SHA" >&2
@@ -331,7 +420,12 @@ else
             echo "SHA-256 verified: ${ACTUAL_SHA}"
         fi
 
-        extract_from_deb "$DEB_FILE"
+        if [[ "$RESOLVED_KIND" == "uos-deb" ]]; then
+            extract_from_deb "$DL_FILE"
+        else
+            extract_from_uos_elf_zip "$DL_FILE"
+        fi
+
         if [[ -z "$DETECTED_VERSION" || "$DETECTED_VERSION" == "unknown" ]]; then
             DETECTED_VERSION="$RESOLVED_VER"
         fi
@@ -340,10 +434,9 @@ else
             mkdir -p "$CACHE_DIR"
             rm -rf "$EXTRACTED_CACHE"
             mkdir -p "$EXTRACTED_CACHE"
-            cp -cR "${STAGING_ROOT}/usr/lib/unifi" "${EXTRACTED_CACHE}/unifi" 2>/dev/null \
-                || cp -al "${STAGING_ROOT}/usr/lib/unifi" "${EXTRACTED_CACHE}/unifi" 2>/dev/null \
-                || cp -a "${STAGING_ROOT}/usr/lib/unifi" "${EXTRACTED_CACHE}/unifi"
+            clone_tree "${STAGING_ROOT}/usr/lib/unifi" "${EXTRACTED_CACHE}/unifi"
             printf '%s\n' "$EXPECTED_SHA" > "${EXTRACTED_CACHE}/.sha256"
+            printf '%s\n' "$DETECTED_VERSION" > "${EXTRACTED_CACHE}/.version"
         fi
     fi
 fi
@@ -376,8 +469,7 @@ if [[ "$BUILD_DEB" -eq 1 ]]; then
     if [[ "$DEB_ONLY" -eq 1 ]]; then
         mv "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi"
     else
-        cp -al "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi" 2>/dev/null \
-            || cp -a "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi"
+        clone_tree "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi"
     fi
 
     cp "${SCRIPT_DIR}/templates/docker-entrypoint.sh" "${PKG_ROOT}/usr/local/bin/unifi-network-run"
@@ -401,11 +493,10 @@ Depends: ca-certificates, curl, binutils, libcap2, postgresql
 Recommends: temurin-25-jre | openjdk-25-jre-headless, mongodb-org-server
 Description: Standalone UniFi Network Controller ${DETECTED_VERSION}
  Extracted from Ubiquiti's official UniFi OS Network release without UniFi OS
- or RabbitMQ. Includes a standalone systemd unit and runtime wrapper.
+ or RabbitMQ. Includes an isolated PostgreSQL 5434 cluster setup and systemd unit.
 EOF
 
     DEB_OUT="${OUT_DIR}/unifi-network-controller_${DETECTED_VERSION}_${ARCH}.deb"
-    # JARs are already ZIP-compressed; zstd level 1 packs in ~1s instead of ~25s for xz
     if dpkg-deb --help 2>&1 | grep -q 'zstd'; then
         dpkg-deb -Zzstd -z1 --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
     else

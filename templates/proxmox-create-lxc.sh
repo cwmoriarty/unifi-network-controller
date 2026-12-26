@@ -44,6 +44,14 @@ pct create "${CTID}" "${TEMPLATE_STORAGE}:vztmpl/${UBUNTU_TMPL}" \
     --onboot 1 \
     --start 1
 
+echo "Waiting for CT ${CTID} network..."
+for _ in $(seq 1 30); do
+    if pct exec "${CTID}" -- getent hosts archive.ubuntu.com >/dev/null 2>&1; then
+        break
+    fi
+    sleep 2
+done
+
 pct push "${CTID}" "${ENTRYPOINT}" /usr/local/bin/unifi-network-run --perms 0755
 
 pct exec "${CTID}" -- mkdir -p /usr/lib/unifi /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
@@ -59,8 +67,15 @@ pct exec "${CTID}" -- bash -euo pipefail -c "
     echo 'deb [signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse' > /etc/apt/sources.list.d/mongodb-org-8.0.list
     apt-get update
     apt-get install -y --no-install-recommends temurin-25-jre mongodb-org-server
-    sed -i 's/^port = .*/port = 5434/' /etc/postgresql/*/main/postgresql.conf
-    sed -i 's/scram-sha-256/trust/g; s/md5/trust/g' /etc/postgresql/*/main/pg_hba.conf
+    PG_VER=\$(ls /etc/postgresql | sort -V | tail -n 1)
+    sed -i 's/^port = .*/port = 5434/' \"/etc/postgresql/\${PG_VER}/main/postgresql.conf\"
+    HBA=\"/etc/postgresql/\${PG_VER}/main/pg_hba.conf\"
+    {
+        echo 'host all unifi_network_admin 127.0.0.1/32 trust'
+        echo 'host all unifi_network_admin ::1/128 trust'
+        cat \"\$HBA\"
+    } > \"\${HBA}.tmp\" && mv \"\${HBA}.tmp\" \"\$HBA\"
+    chown postgres:postgres \"\$HBA\" && chmod 0640 \"\$HBA\"
     systemctl restart postgresql
     su - postgres -c \"psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'\" || true
     su - postgres -c \"psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'\" || true
