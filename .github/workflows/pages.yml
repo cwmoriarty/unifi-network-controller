@@ -1,0 +1,54 @@
+name: Deploy Vintage Site & APT Repo
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch latest release .deb packages and build APT repo + site
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev
+          TAG="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName -q .tagName)"
+          VER="${TAG#v}"
+          mkdir -p pages-out/apt
+          sed "s|__UNIFI_VERSION__|${VER}|g" site/index.html > pages-out/index.html
+          gh release download "$TAG" --repo "${GITHUB_REPOSITORY}" --dir pages-out/apt -p '*.deb'
+          (
+            cd pages-out/apt
+            dpkg-scanpackages --multiversion . > Packages
+            gzip -9c Packages > Packages.gz
+          )
+          ls -lh pages-out pages-out/apt
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: pages-out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
