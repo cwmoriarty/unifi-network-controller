@@ -11,7 +11,6 @@ import io, json, os, sys, tarfile, zipfile
 
 tmp = sys.argv[1]
 
-# Build a single-layer OCI/Docker tar with /usr/lib/unifi/lib/ace.jar + dpkg status
 layer_buf = io.BytesIO()
 with tarfile.open(fileobj=layer_buf, mode="w:gz") as lt:
     ace = b"fake-ace-jar-11.1.61"
@@ -46,12 +45,12 @@ with open(elf_zip_path, "wb") as f:
 PY
 
 "${ROOT_DIR}/build.sh" --input "${TMP_DIR}/unifi-os-server-linux-x64" --output "${TMP_DIR}/out-elf"
-test -f "${TMP_DIR}/out-elf/unifi-network-11.1.61.tar.gz"
+test -f "${TMP_DIR}/out-elf/unifi/lib/ace.jar"
 test -f "${TMP_DIR}/out-elf/Dockerfile"
 test -f "${TMP_DIR}/out-elf/docker-compose.yml"
 test -f "${TMP_DIR}/out-elf/docker-entrypoint.sh"
 test -f "${TMP_DIR}/out-elf/proxmox-create-lxc.sh"
-grep -q "unifi-network-11.1.61.tar.gz" "${TMP_DIR}/out-elf/docker-compose.yml"
+grep -q "unifi-network-controller:11.1.61" "${TMP_DIR}/out-elf/docker-compose.yml"
 echo "   PASS: synthetic ELF+ZIP extraction"
 
 if command -v dpkg-deb >/dev/null 2>&1; then

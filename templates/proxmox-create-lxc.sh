@@ -4,7 +4,7 @@ set -euo pipefail
 # Deploy UniFi Network __UNIFI_VERSION__ into an unprivileged Ubuntu 24.04 LXC on Proxmox VE.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PAYLOAD="${SCRIPT_DIR}/__UNIFI_PAYLOAD__"
+UNIFI_DIR="${SCRIPT_DIR}/unifi"
 ENTRYPOINT="${SCRIPT_DIR}/docker-entrypoint.sh"
 
 CTID="${CTID:-$(pvesh get /cluster/nextid)}"
@@ -19,6 +19,11 @@ IP_CONFIG="${IP_CONFIG:-dhcp}"
 
 if ! command -v pct >/dev/null 2>&1; then
     echo "Error: 'pct' not found. Run this script on a Proxmox VE host." >&2
+    exit 1
+fi
+
+if [ ! -d "$UNIFI_DIR" ]; then
+    echo "Error: extracted UniFi directory not found at ${UNIFI_DIR}" >&2
     exit 1
 fi
 
@@ -39,8 +44,10 @@ pct create "${CTID}" "${TEMPLATE_STORAGE}:vztmpl/${UBUNTU_TMPL}" \
     --onboot 1 \
     --start 1
 
-pct push "${CTID}" "${PAYLOAD}" /tmp/unifi-network.tar.gz
 pct push "${CTID}" "${ENTRYPOINT}" /usr/local/bin/unifi-network-run --perms 0755
+
+pct exec "${CTID}" -- mkdir -p /usr/lib/unifi /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
+tar -cf - -C "${UNIFI_DIR}" . | pct exec "${CTID}" -- tar -xf - -C /usr/lib/unifi
 
 pct exec "${CTID}" -- bash -euo pipefail -c "
     export DEBIAN_FRONTEND=noninteractive
@@ -60,9 +67,6 @@ pct exec "${CTID}" -- bash -euo pipefail -c "
     sed -i 's/port: 27017/port: 27117/' /etc/mongod.conf
     systemctl enable --now mongod
     printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo && chmod +x /usr/local/bin/sudo
-    tar -xzf /tmp/unifi-network.tar.gz -C /
-    rm -f /tmp/unifi-network.tar.gz
-    mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
     cat > /etc/systemd/system/unifi-network.service <<'EOF'
 [Unit]
 Description=UniFi Network Controller __UNIFI_VERSION__

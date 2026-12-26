@@ -1,7 +1,6 @@
 FROM eclipse-temurin:25-jre-noble
 
 ARG UNIFI_VERSION=11.x
-ARG UNIFI_PAYLOAD=unifi-network.tar.gz
 
 LABEL org.opencontainers.image.title="UniFi Network Controller ${UNIFI_VERSION}" \
       org.opencontainers.image.version="${UNIFI_VERSION}"
@@ -22,13 +21,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo \
-    && chmod +x /usr/local/bin/sudo
-
-COPY ${UNIFI_PAYLOAD} /tmp/unifi-network.tar.gz
-RUN tar -xzf /tmp/unifi-network.tar.gz -C / \
-    && rm -f /tmp/unifi-network.tar.gz \
+    && chmod +x /usr/local/bin/sudo \
     && mkdir -p /usr/lib/unifi/data /usr/lib/unifi/logs /usr/lib/unifi/run
 
+COPY unifi /usr/lib/unifi
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 

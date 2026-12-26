@@ -43,7 +43,6 @@ services:
       dockerfile: Dockerfile
       args:
         UNIFI_VERSION: "__UNIFI_VERSION__"
-        UNIFI_PAYLOAD: "__UNIFI_PAYLOAD__"
     image: unifi-network-controller:__UNIFI_VERSION__
     container_name: unifi-network
     network_mode: "service:unifi-db"

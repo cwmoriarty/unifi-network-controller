@@ -82,8 +82,12 @@ jobs:
       - name: Build prebuilt amd64 and arm64 standalone .deb packages
         run: |
           mkdir -p dist
-          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch amd64 --output dist --deb-only
-          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch arm64 --output dist --deb-only
+          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch amd64 --output dist --deb-only &
+          pid_amd64=$!
+          ./build.sh --version "${{ steps.meta.outputs.version }}" --arch arm64 --output dist --deb-only &
+          pid_arm64=$!
+          wait "$pid_amd64"
+          wait "$pid_arm64"
           (cd dist && sha256sum *.deb > checksums.txt)
           ls -lh dist
           cat dist/checksums.txt
