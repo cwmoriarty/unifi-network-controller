@@ -1,4 +1,4 @@
-name: Deploy Vintage Site & APT Repo
+name: Deploy Vintage Site & Signed APT Repo
 
 on:
   release:
@@ -20,21 +20,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fetch latest release .deb packages and build APT repo + site
+      - name: Fetch latest release .deb packages and build GPG-signed APT repo + site
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils gnupg
           TAG="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName -q .tagName)"
           VER="${TAG#v}"
           mkdir -p pages-out/apt
           sed "s|__UNIFI_VERSION__|${VER}|g" site/index.html > pages-out/index.html
+          cp install.sh pages-out/install.sh
+          cp site/unifi-network-controller.gpg pages-out/apt/unifi-network-controller.gpg
+          cp site/unifi-network-controller.asc pages-out/apt/unifi-network-controller.asc
           gh release download "$TAG" --repo "${GITHUB_REPOSITORY}" --dir pages-out/apt -p '*.deb'
+
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+
           (
             cd pages-out/apt
             dpkg-scanpackages --multiversion . > Packages
             gzip -9c Packages > Packages.gz
+            apt-ftparchive \
+              -o APT::FTPArchive::Release::Origin="cwmoriarty" \
+              -o APT::FTPArchive::Release::Label="unifi-network-controller" \
+              -o APT::FTPArchive::Release::Suite="stable" \
+              -o APT::FTPArchive::Release::Codename="stable" \
+              -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
+              release . > Release
+            gpg --batch --yes --default-key "$KEY_FPR" --digest-algo SHA256 -abs -o Release.gpg Release
+            gpg --batch --yes --default-key "$KEY_FPR" --digest-algo SHA256 --clearsign -o InRelease Release
           )
+          rm -rf "$GNUPGHOME"
           ls -lh pages-out pages-out/apt
 
       - name: Upload Pages artifact

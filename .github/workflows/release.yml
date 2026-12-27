@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run shellcheck and script tests
         run: |
-          shellcheck build.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          shellcheck build.sh install.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
           ./scripts/test.sh
 
   check-upstream:
@@ -179,10 +179,9 @@ jobs:
           docker compose up -d
           \`\`\`
 
-          ### Debian / Ubuntu APT Repository
+          ### Debian / Ubuntu (One-Command GPG-Signed APT Install)
           \`\`\`bash
-          echo "deb [trusted=yes] https://cwmoriarty.com/unifi-network-controller/apt ./" | sudo tee /etc/apt/sources.list.d/unifi-network-controller.list
-          sudo apt update && sudo apt install -y unifi-network-controller
+          curl -fsSL https://cwmoriarty.com/unifi-network-controller/install.sh | sudo bash
           \`\`\`
 
           ### Direct .deb Install
@@ -201,32 +200,3 @@ jobs:
           gh release create "$TAG" dist/*.deb dist/checksums.txt \
             --title "UniFi Network Controller ${TAG}" \
             --notes-file release-notes.md
-
-      - name: Build static APT repo + landing page artifact
-        run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends dpkg-dev
-          VER="${{ steps.meta.outputs.version }}"
-          mkdir -p pages-out/apt
-          sed "s|__UNIFI_VERSION__|${VER}|g" site/index.html > pages-out/index.html
-          cp dist/*.deb pages-out/apt/
-          (
-            cd pages-out/apt
-            dpkg-scanpackages --multiversion . > Packages
-            gzip -9c Packages > Packages.gz
-          )
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: pages-out
-
-  deploy-pages:
-    needs: release
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

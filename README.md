@@ -13,10 +13,18 @@ docker compose up -d
 
 Open `https://<host-ip>:8443`.
 
-## Option 2: Debian / Ubuntu APT Repository (`amd64` / `arm64`)
+## Option 2: Debian / Ubuntu (One-Command GPG-Signed APT Install)
 
 ```bash
-echo "deb [trusted=yes] https://cwmoriarty.com/unifi-network-controller/apt ./" \
+curl -fsSL https://cwmoriarty.com/unifi-network-controller/install.sh | sudo bash
+```
+
+Or add the GPG-signed APT repository manually (fingerprint `1EC2704691A04E80A199DBB547BBB6D0E20A3FD7`):
+
+```bash
+curl -fsSL https://cwmoriarty.com/unifi-network-controller/apt/unifi-network-controller.gpg \
+  | sudo tee /usr/share/keyrings/unifi-network-controller.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/unifi-network-controller.gpg] https://cwmoriarty.com/unifi-network-controller/apt ./" \
   | sudo tee /etc/apt/sources.list.d/unifi-network-controller.list
 sudo apt update && sudo apt install -y unifi-network-controller
 ```

@@ -1,4 +1,4 @@
-name: Boot Test (11.x Container & .deb)
+name: Boot & Upgrade Test (11.x Container & .deb)
 
 on:
   push:
@@ -9,13 +9,13 @@ on:
 jobs:
   docker-boot-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Run shellcheck and unit tests
         run: |
-          shellcheck build.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          shellcheck build.sh install.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
           ./scripts/test.sh
           ./build.sh --source uos-installer --list | grep -q 'uos-installer'
 
@@ -36,21 +36,51 @@ jobs:
             test -f /lib/systemd/system/unifi-network.service
           "
 
-      - name: Boot standalone 11.x container via Docker Compose
-        working-directory: ./out
+      - name: Boot previous release (11.1.61) and test in-place upgrade to latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          mkdir -p ./upgrade-test ./prev-deb
+          gh release download v11.1.61 --repo "${GITHUB_REPOSITORY}" --dir ./prev-deb -p '*_amd64.deb'
+          ./build.sh --input ./prev-deb/unifi-network-controller_11.1.61_amd64.deb --output ./upgrade-test
+
+          cd ./upgrade-test
+          echo "=== Step 1: Booting 11.1.61 ==="
           docker compose up -d --build
-          echo "Waiting for UniFi Network Web UI on https://127.0.0.1:8443/status..."
           for i in $(seq 1 90); do
             if curl -kfsS https://127.0.0.1:8443/status >/dev/null 2>&1; then
-              echo "SUCCESS: UniFi Network responded on attempt $i"
+              echo "11.1.61 READY on attempt $i"
+              curl -kfsS https://127.0.0.1:8443/status
+              echo ""
+              break
+            fi
+            if [ "$i" -eq 90 ]; then
+              echo "FAILED: 11.1.61 did not respond"
+              docker compose logs --tail=150 unifi-network || true
+              exit 1
+            fi
+            sleep 3
+          done
+
+          echo "=== Step 2: Upgrading in-place to latest on same pg-data + unifi-data ==="
+          docker compose stop unifi-network
+          rm -rf ./unifi
+          cp -a ../out/unifi ./unifi
+          cp ../out/Dockerfile ./Dockerfile
+          cp ../out/docker-entrypoint.sh ./docker-entrypoint.sh
+          cp ../out/docker-compose.yml ./docker-compose.yml
+          docker compose up -d --build unifi-network
+
+          for i in $(seq 1 90); do
+            if curl -kfsS https://127.0.0.1:8443/status >/dev/null 2>&1; then
+              echo "UPGRADE SUCCESS: latest responded on attempt $i"
               curl -kfsS https://127.0.0.1:8443/status
               echo ""
               exit 0
             fi
             sleep 3
           done
-          echo "FAILED: UniFi Network did not respond within timeout"
+          echo "FAILED: Upgraded UniFi Network did not respond within timeout"
           docker compose ps
           docker compose logs --tail=200 unifi-network || true
           docker compose logs --tail=50 unifi-db || true
@@ -59,5 +89,5 @@ jobs:
 
       - name: Tear down
         if: always()
-        working-directory: ./out
+        working-directory: ./upgrade-test
         run: docker compose down -v || true
