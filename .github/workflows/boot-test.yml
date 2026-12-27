@@ -79,7 +79,7 @@ jobs:
           cp ../out/docker-compose.yml ./docker-compose.yml
           docker compose up -d --build unifi-network
 
-          for i in $(seq 1 90); do
+          for i in $(seq 1 40); do
             if curl -kfsS https://127.0.0.1:8443/status >/dev/null 2>&1; then
               echo "UPGRADE SUCCESS: latest responded on attempt $i"
               curl -kfsS https://127.0.0.1:8443/status
@@ -90,12 +90,14 @@ jobs:
           done
           echo "FAILED: Upgraded UniFi Network did not respond within timeout"
           docker compose ps
-          echo "=== unifi-logs/server.log ==="
-          tail -n 150 ./unifi-logs/server.log || true
-          echo "=== docker compose logs ==="
-          docker compose logs --tail=80 unifi-network || true
-          docker compose logs --tail=50 unifi-db || true
-          docker compose logs --tail=50 unifi-mongo || true
+          echo "=== unifi-data/system.properties ==="
+          cat ./unifi-data/system.properties || true
+          echo "=== unifi-logs files ==="
+          ls -la ./unifi-logs || true
+          for f in ./unifi-logs/*.log; do
+            echo "=== $f ==="
+            tail -n 60 "$f" || true
+          done
           exit 1
 
       - name: Tear down
