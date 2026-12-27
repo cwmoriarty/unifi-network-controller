@@ -32,6 +32,14 @@ if [ -n "${UNIFI_SYSTEM_IP:-}" ]; then
     set_prop "system_ip" "$UNIFI_SYSTEM_IP"
 fi
 
+# Prevent UniFi from shutting down the sidecar mongod and trying to exec bin/mongod
+if [ "$DB_MODE" = "postgresql" ] && [ ! -x "${BASE_DIR}/bin/mongod" ]; then
+    set_prop "db.mongo.local" "false"
+    set_prop "db.mongo.uri" "mongodb://127.0.0.1:27117/ace"
+    set_prop "statdb.mongo.uri" "mongodb://127.0.0.1:27117/ace_stat"
+    set_prop "unifi.db.name" "ace"
+fi
+
 JVM_OPTS=(
     "-Dfile.encoding=UTF-8"
     "-Djava.awt.headless=true"
