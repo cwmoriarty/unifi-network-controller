@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         binutils \
         libcap2 \
         logrotate \
+        postgresql-client \
         tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo \

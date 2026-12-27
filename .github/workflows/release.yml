@@ -133,7 +133,7 @@ jobs:
               UNIFI_BASE_DIR=/usr/lib/unifi \
               UNIFI_DB_MODE=postgresql
           RUN apt-get update && apt-get install -y --no-install-recommends \
-                  ca-certificates curl binutils libcap2 logrotate tzdata \
+                  ca-certificates curl binutils libcap2 logrotate postgresql-client tzdata \
               && rm -rf /var/lib/apt/lists/* \
               && printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/sudo \
               && chmod +x /usr/local/bin/sudo \
