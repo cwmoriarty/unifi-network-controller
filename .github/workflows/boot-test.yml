@@ -26,10 +26,18 @@ jobs:
           dpkg-deb --info ./out/unifi-network-controller_*_amd64.deb
           dpkg-deb --contents ./out/unifi-network-controller_*_amd64.deb | grep -q './usr/lib/unifi/lib/ace.jar'
 
-      - name: Verify .deb unpacks cleanly in Ubuntu 24.04 container
+      - name: Verify GPG-signed APT repo and .deb unpack in Ubuntu 24.04 container
         run: |
           DEB_NAME="$(basename ./out/unifi-network-controller_*_amd64.deb)"
           docker run --rm -v "${PWD}/out:/pkg:ro" ubuntu:24.04 bash -euo pipefail -c "
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg
+            curl -fsSL https://cwmoriarty.com/unifi-network-controller/apt/unifi-network-controller.gpg \
+              -o /usr/share/keyrings/unifi-network-controller.gpg
+            echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/unifi-network-controller.gpg] https://cwmoriarty.com/unifi-network-controller/apt ./' \
+              > /etc/apt/sources.list.d/unifi-network-controller.list
+            apt-get update
+            apt-cache show unifi-network-controller | grep -q '^Package: unifi-network-controller'
             dpkg --unpack /pkg/${DEB_NAME}
             test -f /usr/lib/unifi/lib/ace.jar
             test -x /usr/local/bin/unifi-network-run
@@ -82,7 +90,10 @@ jobs:
           done
           echo "FAILED: Upgraded UniFi Network did not respond within timeout"
           docker compose ps
-          docker compose logs --tail=200 unifi-network || true
+          echo "=== unifi-logs/server.log ==="
+          tail -n 150 ./unifi-logs/server.log || true
+          echo "=== docker compose logs ==="
+          docker compose logs --tail=80 unifi-network || true
           docker compose logs --tail=50 unifi-db || true
           docker compose logs --tail=50 unifi-mongo || true
           exit 1
