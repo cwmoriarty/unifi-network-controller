@@ -54,16 +54,21 @@ grep -q "unifi-network-controller:11.1.61" "${TMP_DIR}/out-elf/docker-compose.ym
 echo "   PASS: synthetic ELF+ZIP extraction"
 
 if command -v dpkg-deb >/dev/null 2>&1; then
-    echo "2) Testing standalone .deb packaging..."
-    "${ROOT_DIR}/build.sh" --input "${TMP_DIR}/unifi-os-server-linux-x64" --arch amd64 --output "${TMP_DIR}/out-deb" --deb-only
-    DEB_FILE="${TMP_DIR}/out-deb/unifi-network-controller_11.1.61_amd64.deb"
+    echo "2) Testing fetch-on-install .deb packaging (zero Ubiquiti binaries)..."
+    "${ROOT_DIR}/build.sh" --version 11.1.65 --output "${TMP_DIR}/out-deb" --deb-only
+    DEB_FILE="${TMP_DIR}/out-deb/unifi-network-controller_11.1.65_all.deb"
     test -f "$DEB_FILE"
     dpkg-deb --info "$DEB_FILE" | grep -q "Package: unifi-network-controller"
-    dpkg-deb --info "$DEB_FILE" | grep -q "Version: 11.1.61"
-    dpkg-deb --contents "$DEB_FILE" | grep -q "./usr/lib/unifi/lib/ace.jar"
+    dpkg-deb --info "$DEB_FILE" | grep -q "Architecture: all"
+    dpkg-deb --info "$DEB_FILE" | grep -q "Version: 11.1.65"
+    dpkg-deb --contents "$DEB_FILE" | grep -q "./usr/lib/unifi-network-controller/fetch-unifi.sh"
     dpkg-deb --contents "$DEB_FILE" | grep -q "./usr/local/bin/unifi-network-run"
     dpkg-deb --contents "$DEB_FILE" | grep -q "./lib/systemd/system/unifi-network.service"
-    echo "   PASS: standalone .deb packaging"
+    if dpkg-deb --contents "$DEB_FILE" | grep -q "ace.jar"; then
+        echo "FAIL: ace.jar must NOT be bundled inside fetch-on-install .deb" >&2
+        exit 1
+    fi
+    echo "   PASS: fetch-on-install .deb packaging (zero Ubiquiti binaries)"
 fi
 
 echo "All tests passed."

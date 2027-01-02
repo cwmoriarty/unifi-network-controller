@@ -8,6 +8,13 @@ if ! command -v sudo >/dev/null 2>&1; then
     chmod 0755 /usr/local/bin/sudo
 fi
 
+# Fetch and SHA-256-verify Ubiquiti's official UniFi Network 11.x payload directly from Ubiquiti
+TARGET_VER="latest"
+if [ -f /etc/unifi-network-controller/version ]; then
+    TARGET_VER="$(cat /etc/unifi-network-controller/version)"
+fi
+UNIFI_VERSION="$TARGET_VER" /usr/lib/unifi-network-controller/fetch-unifi.sh
+
 # Create a dedicated PostgreSQL cluster on port 5434 (do not modify the host's 'main' cluster)
 if command -v pg_createcluster >/dev/null 2>&1 && [ -d /etc/postgresql ]; then
     PG_VER="$(ls /etc/postgresql | sort -V | tail -n 1)"

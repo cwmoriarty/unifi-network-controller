@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "purge" ]; then
+    rm -rf /usr/lib/unifi/lib /usr/lib/unifi/webapps /usr/lib/unifi/dl /usr/lib/unifi/bin
+fi
+
+exit 0

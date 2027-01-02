@@ -1,0 +1,20 @@
+unifi-network-controller
+Copyright (c) 2026 cwmoriarty
+
+This repository and its release packages contain only open-source scripts,
+configuration templates, and Debian packaging metadata licensed under the MIT
+License (see LICENSE).
+
+No Ubiquiti software, firmware, or binary artifacts are stored, mirrored, or
+redistributed in this repository, its GitHub Releases, its APT repository, or
+any container registry.
+
+When run or installed, the scripts and installer package download UniFi Network
+directly from Ubiquiti Inc.'s official distribution servers
+(https://fw-update.ui.com / https://fw-download.ubnt.com) on the user's own
+machine and verify Ubiquiti's published SHA-256 checksum prior to extraction.
+
+UniFi, UniFi Network, and UniFi OS are trademarks and proprietary software of
+Ubiquiti Inc. (https://ui.com). Use of Ubiquiti software is governed by
+Ubiquiti's End User License Agreement. This project is independent and is not
+affiliated with, endorsed by, or sponsored by Ubiquiti Inc.

@@ -362,7 +362,14 @@ clone_tree() {
         || cp -a "$src" "$dst"
 }
 
-if [[ -n "$INPUT_PATH" ]]; then
+if [[ "$DEB_ONLY" -eq 1 && -z "$INPUT_PATH" ]]; then
+    if [[ "$VERSION" == "latest" ]]; then
+        RESOLVED_LINE="$(query_deb_feed "resolve" "$ARCH" "latest" 2>/dev/null || query_uos_feed "resolve" "$ARCH" "latest")"
+        IFS=$'\t' read -r _ DETECTED_VERSION _ _ <<<"$RESOLVED_LINE"
+    else
+        DETECTED_VERSION="${VERSION#v}"
+    fi
+elif [[ -n "$INPUT_PATH" ]]; then
     if [[ ! -f "$INPUT_PATH" ]]; then
         echo "Error: input file not found: $INPUT_PATH" >&2
         exit 1
@@ -441,7 +448,7 @@ else
     fi
 fi
 
-if [[ ! -f "${STAGING_ROOT}/usr/lib/unifi/lib/ace.jar" ]]; then
+if [[ "$DEB_ONLY" -eq 0 && ! -f "${STAGING_ROOT}/usr/lib/unifi/lib/ace.jar" ]]; then
     echo "Error: /usr/lib/unifi/lib/ace.jar not found after extraction" >&2
     exit 1
 fi
@@ -453,7 +460,9 @@ if [[ "$DETECTED_VERSION" == "latest" ]]; then
     DETECTED_VERSION="11.0.0"
 fi
 
-echo "Extracted UniFi Network ${DETECTED_VERSION} from ${SOURCE_LABEL}"
+if [[ "$DEB_ONLY" -eq 0 ]]; then
+    echo "Extracted UniFi Network ${DETECTED_VERSION} from ${SOURCE_LABEL}"
+fi
 
 if [[ "$BUILD_DEB" -eq 1 ]]; then
     if ! command -v dpkg-deb >/dev/null 2>&1; then
@@ -462,47 +471,46 @@ if [[ "$BUILD_DEB" -eq 1 ]]; then
     fi
     PKG_ROOT="${WORK_DIR}/deb_pkg"
     mkdir -p "${PKG_ROOT}/DEBIAN" \
-             "${PKG_ROOT}/usr/lib" \
+             "${PKG_ROOT}/etc/unifi-network-controller" \
+             "${PKG_ROOT}/usr/lib/unifi-network-controller" \
              "${PKG_ROOT}/usr/local/bin" \
-             "${PKG_ROOT}/lib/systemd/system"
+             "${PKG_ROOT}/lib/systemd/system" \
+             "${PKG_ROOT}/usr/share/doc/unifi-network-controller"
 
-    if [[ "$DEB_ONLY" -eq 1 ]]; then
-        mv "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi"
-    else
-        clone_tree "${STAGING_ROOT}/usr/lib/unifi" "${PKG_ROOT}/usr/lib/unifi"
-    fi
-
+    printf '%s\n' "${DETECTED_VERSION}" > "${PKG_ROOT}/etc/unifi-network-controller/version"
+    cp "${SCRIPT_DIR}/templates/fetch-unifi.sh" "${PKG_ROOT}/usr/lib/unifi-network-controller/fetch-unifi.sh"
+    chmod 0755 "${PKG_ROOT}/usr/lib/unifi-network-controller/fetch-unifi.sh"
     cp "${SCRIPT_DIR}/templates/docker-entrypoint.sh" "${PKG_ROOT}/usr/local/bin/unifi-network-run"
     chmod 0755 "${PKG_ROOT}/usr/local/bin/unifi-network-run"
     cp "${SCRIPT_DIR}/templates/deb/unifi-network.service" "${PKG_ROOT}/lib/systemd/system/unifi-network.service"
     chmod 0644 "${PKG_ROOT}/lib/systemd/system/unifi-network.service"
+    cp "${SCRIPT_DIR}/NOTICE" "${PKG_ROOT}/usr/share/doc/unifi-network-controller/NOTICE"
+    cp "${SCRIPT_DIR}/LICENSE" "${PKG_ROOT}/usr/share/doc/unifi-network-controller/LICENSE"
     cp "${SCRIPT_DIR}/templates/deb/postinst" "${PKG_ROOT}/DEBIAN/postinst"
     cp "${SCRIPT_DIR}/templates/deb/prerm" "${PKG_ROOT}/DEBIAN/prerm"
-    chmod 0755 "${PKG_ROOT}/DEBIAN/postinst" "${PKG_ROOT}/DEBIAN/prerm"
+    cp "${SCRIPT_DIR}/templates/deb/postrm" "${PKG_ROOT}/DEBIAN/postrm"
+    chmod 0755 "${PKG_ROOT}/DEBIAN/postinst" "${PKG_ROOT}/DEBIAN/prerm" "${PKG_ROOT}/DEBIAN/postrm"
 
     INSTALLED_KB="$(du -sk "${PKG_ROOT}/usr" | awk '{print $1}')"
     cat > "${PKG_ROOT}/DEBIAN/control" <<EOF
 Package: unifi-network-controller
 Version: ${DETECTED_VERSION}
-Section: net
+Section: contrib/net
 Priority: optional
-Architecture: ${ARCH}
+Architecture: all
 Installed-Size: ${INSTALLED_KB}
 Maintainer: cwmoriarty <https://github.com/cwmoriarty/unifi-network-controller>
-Depends: ca-certificates, curl, binutils, libcap2, postgresql
+Depends: ca-certificates, curl, binutils, libcap2, postgresql, python3, xz-utils
 Recommends: temurin-25-jre | openjdk-25-jre-headless, mongodb-org-server
-Description: Standalone UniFi Network Controller ${DETECTED_VERSION}
- Extracted from Ubiquiti's official UniFi OS Network release without UniFi OS
- or RabbitMQ. Includes an isolated PostgreSQL 5434 cluster setup and systemd unit.
+Description: Standalone UniFi Network Controller ${DETECTED_VERSION} (fetch-on-install)
+ Downloads and SHA-256-verifies Ubiquiti's official UniFi Network release
+ directly from Ubiquiti during installation (no Ubiquiti binaries redistributed).
+ Configures an isolated PostgreSQL 5434 cluster and standalone systemd unit.
 EOF
 
-    DEB_OUT="${OUT_DIR}/unifi-network-controller_${DETECTED_VERSION}_${ARCH}.deb"
-    if dpkg-deb --help 2>&1 | grep -q 'zstd'; then
-        dpkg-deb -Zzstd -z1 --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
-    else
-        dpkg-deb -Zgzip -z1 --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
-    fi
-    echo "Built standalone Debian package: ${DEB_OUT}"
+    DEB_OUT="${OUT_DIR}/unifi-network-controller_${DETECTED_VERSION}_all.deb"
+    dpkg-deb -Zgzip -z9 --root-owner-group --build "${PKG_ROOT}" "${DEB_OUT}"
+    echo "Built fetch-on-install Debian package (zero Ubiquiti binaries): ${DEB_OUT}"
 fi
 
 if [[ "$DEB_ONLY" -eq 0 ]]; then

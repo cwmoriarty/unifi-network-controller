@@ -208,8 +208,8 @@
     </header>
 
     <p class="lead">
-      Standalone UniFi Network __UNIFI_VERSION__ extracted directly from Ubiquiti's official release.
-      Runs on Docker, Debian/Ubuntu, or Proxmox LXC without UniFi OS, <code>cgroup: host</code>, or RabbitMQ.
+      Standalone UniFi Network __UNIFI_VERSION__ fetched directly from Ubiquiti's official release on your machine.
+      Zero Ubiquiti binaries redistributed. Runs on Docker, Debian/Ubuntu, or Proxmox LXC without UniFi OS, <code>cgroup: host</code>, or RabbitMQ.
     </p>
 
     <dl class="spec-grid">
@@ -236,10 +236,11 @@
     <section class="panel active" id="panel-docker">
       <div class="code-wrap">
         <button class="copy-btn" data-copy="cmd-docker">Copy</button>
-        <pre id="cmd-docker">curl -fsSLO https://raw.githubusercontent.com/cwmoriarty/unifi-network-controller/main/docker-compose.yml
-docker compose up -d</pre>
+        <pre id="cmd-docker">git clone https://github.com/cwmoriarty/unifi-network-controller.git
+cd unifi-network-controller
+docker compose up -d --build</pre>
       </div>
-      <p class="meta">Pulls multi-arch <code>ghcr.io/cwmoriarty/unifi-network-controller:latest</code>. Open <code>https://&lt;host-ip&gt;:8443</code>.</p>
+      <p class="meta">Fetches and SHA-256-verifies Ubiquiti's official release directly during build. Open <code>https://&lt;host-ip&gt;:8443</code>.</p>
     </section>
 
     <section class="panel" id="panel-apt">
@@ -247,7 +248,7 @@ docker compose up -d</pre>
         <button class="copy-btn" data-copy="cmd-apt">Copy</button>
         <pre id="cmd-apt">curl -fsSL https://cwmoriarty.com/unifi-network-controller/install.sh | sudo bash</pre>
       </div>
-      <p class="meta">Adds Adoptium Java 25, MongoDB 8.0, and the GPG-signed APT repo (key <code>1EC27046...E20A3FD7</code>). Direct package: <a id="deb-link" href="https://github.com/cwmoriarty/unifi-network-controller/releases/download/v__UNIFI_VERSION__/unifi-network-controller___UNIFI_VERSION___amd64.deb">unifi-network-controller___UNIFI_VERSION___amd64.deb</a></p>
+      <p class="meta">Adds Adoptium Java 25, MongoDB 8.0, and the GPG-signed fetch-on-install APT repo (key <code>1EC27046...E20A3FD7</code>). Direct installer: <a id="deb-link" href="https://github.com/cwmoriarty/unifi-network-controller/releases/download/v__UNIFI_VERSION__/unifi-network-controller___UNIFI_VERSION___all.deb">unifi-network-controller___UNIFI_VERSION___all.deb</a></p>
     </section>
 
     <section class="panel" id="panel-proxmox">
@@ -276,7 +277,7 @@ cd out && docker compose up -d --build</pre>
     <div class="code-wrap">
       <button class="copy-btn" data-copy="cmd-verify">Copy</button>
       <pre id="cmd-verify">sha256sum -c checksums.txt --ignore-missing
-gh attestation verify unifi-network-controller___UNIFI_VERSION___amd64.deb --repo cwmoriarty/unifi-network-controller</pre>
+gh attestation verify unifi-network-controller___UNIFI_VERSION___all.deb --repo cwmoriarty/unifi-network-controller</pre>
     </div>
 
     <h2>Ports</h2>
@@ -308,8 +309,8 @@ gh attestation verify unifi-network-controller___UNIFI_VERSION___amd64.deb --rep
       document.getElementById("cmd-build").textContent =
         "git clone https://github.com/cwmoriarty/unifi-network-controller.git\ncd unifi-network-controller\n./build.sh --arch " + arch + " --output ./out\ncd out && docker compose up -d --build";
       document.getElementById("cmd-verify").textContent =
-        "sha256sum -c checksums.txt --ignore-missing\ngh attestation verify unifi-network-controller_" + VER + "_" + arch + ".deb --repo cwmoriarty/unifi-network-controller";
-      const debName = "unifi-network-controller_" + VER + "_" + arch + ".deb";
+        "sha256sum -c checksums.txt --ignore-missing\ngh attestation verify unifi-network-controller_" + VER + "_all.deb --repo cwmoriarty/unifi-network-controller";
+      const debName = "unifi-network-controller_" + VER + "_all.deb";
       const link = document.getElementById("deb-link");
       link.textContent = debName;
       link.href = "https://github.com/cwmoriarty/unifi-network-controller/releases/download/v" + VER + "/" + debName;

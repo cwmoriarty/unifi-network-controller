@@ -43,7 +43,10 @@ services:
       retries: 10
 
   unifi-network:
-    image: ghcr.io/cwmoriarty/unifi-network-controller:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: unifi-network-controller:local
     container_name: unifi-network
     network_mode: "service:unifi-db"
     depends_on:

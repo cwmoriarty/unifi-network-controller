@@ -1,4 +1,4 @@
-name: Boot & Upgrade Test (11.x Container & .deb)
+name: Boot & Upgrade Test (11.x Container & Fetch-on-Install .deb)
 
 on:
   push:
@@ -15,33 +15,70 @@ jobs:
 
       - name: Run shellcheck and unit tests
         run: |
-          shellcheck build.sh install.sh scripts/test.sh scripts/backup.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
+          shellcheck build.sh install.sh scripts/test.sh scripts/backup.sh templates/fetch-unifi.sh templates/docker-entrypoint.sh templates/proxmox-create-lxc.sh
           ./scripts/test.sh
           ./build.sh --source uos-installer --list | grep -q 'uos-installer'
 
-      - name: Extract latest UniFi Network 11.x and build standalone .deb
+      - name: Build fetch-on-install .deb and extract latest 11.x payload
         run: |
           ./build.sh --version latest --arch amd64 --output ./out --deb
           ls -lh ./out
-          dpkg-deb --info ./out/unifi-network-controller_*_amd64.deb
-          dpkg-deb --contents ./out/unifi-network-controller_*_amd64.deb | grep -q './usr/lib/unifi/lib/ace.jar'
+          dpkg-deb --info ./out/unifi-network-controller_*_all.deb
+          if dpkg-deb --contents ./out/unifi-network-controller_*_all.deb | grep -q 'ace.jar'; then
+            echo "FAIL: ace.jar must not be bundled in fetch-on-install .deb" >&2
+            exit 1
+          fi
 
-      - name: Verify GPG-signed APT repo and .deb unpack in Ubuntu 24.04 container
+      - name: End-to-end bare-metal .deb install & boot test in Ubuntu 24.04
         run: |
-          DEB_NAME="$(basename ./out/unifi-network-controller_*_amd64.deb)"
+          DEB_NAME="$(basename ./out/unifi-network-controller_*_all.deb)"
           docker run --rm -v "${PWD}/out:/pkg:ro" ubuntu:24.04 bash -euo pipefail -c "
             export DEBIAN_FRONTEND=noninteractive
-            apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg binutils libcap2 postgresql python3 xz-utils
+
+            # Verify GPG-signed APT repo
             curl -fsSL https://cwmoriarty.com/unifi-network-controller/apt/unifi-network-controller.gpg \
               -o /usr/share/keyrings/unifi-network-controller.gpg
             echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/unifi-network-controller.gpg] https://cwmoriarty.com/unifi-network-controller/apt ./' \
               > /etc/apt/sources.list.d/unifi-network-controller.list
             apt-get update
             apt-cache show unifi-network-controller | grep -q '^Package: unifi-network-controller'
-            dpkg --unpack /pkg/${DEB_NAME}
+
+            # Install Adoptium Java 25 + MongoDB 8.0
+            curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --dearmor -o /usr/share/keyrings/adoptium.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/adoptium.gpg] https://packages.adoptium.net/artifactory/deb noble main' > /etc/apt/sources.list.d/adoptium.list
+            curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse' > /etc/apt/sources.list.d/mongodb-org-8.0.list
+            apt-get update
+            apt-get install -y --no-install-recommends temurin-25-jre mongodb-org-server
+
+            # Install fetch-on-install .deb (postinst downloads & verifies Ubiquiti 11.x + creates PG unifi cluster on 5434)
+            dpkg -i /pkg/${DEB_NAME}
             test -f /usr/lib/unifi/lib/ace.jar
-            test -x /usr/local/bin/unifi-network-run
-            test -f /lib/systemd/system/unifi-network.service
+
+            # Start isolated PostgreSQL unifi cluster (5434) and MongoDB (27117)
+            PG_VER=\$(ls /etc/postgresql | sort -V | tail -n 1)
+            pg_ctlcluster \"\${PG_VER}\" unifi start
+            su - postgres -c \"psql -p 5434 -c 'CREATE ROLE unifi_network_admin WITH SUPERUSER LOGIN;'\" || true
+            su - postgres -c \"psql -p 5434 -c 'CREATE DATABASE unifi_network OWNER unifi_network_admin;'\" || true
+            mkdir -p /var/lib/mongodb /var/log/mongodb
+            mongod --config /etc/mongod.conf --fork --logpath /var/log/mongodb/mongod.log
+
+            # Start standalone UniFi Network and verify :8443/status HTTP 200
+            /usr/local/bin/unifi-network-run >/tmp/unifi.stdout 2>&1 &
+            for i in \$(seq 1 60); do
+              if curl -kfsS https://127.0.0.1:8443/status >/dev/null 2>&1; then
+                echo \"DEB E2E SUCCESS on attempt \$i\"
+                curl -kfsS https://127.0.0.1:8443/status
+                echo ''
+                exit 0
+              fi
+              sleep 3
+            done
+            echo 'FAILED: .deb E2E boot did not respond'
+            tail -n 100 /usr/lib/unifi/logs/server.log || true
+            exit 1
           "
 
       - name: Boot previous release (11.1.61) and test in-place upgrade to latest
@@ -90,10 +127,6 @@ jobs:
           done
           echo "FAILED: Upgraded UniFi Network did not respond within timeout"
           docker compose ps
-          echo "=== unifi-data/system.properties ==="
-          cat ./unifi-data/system.properties || true
-          echo "=== unifi-logs files ==="
-          ls -la ./unifi-logs || true
           for f in ./unifi-logs/*.log; do
             echo "=== $f ==="
             tail -n 60 "$f" || true
